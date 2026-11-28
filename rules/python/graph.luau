@@ -111,14 +111,23 @@ local function python_app(options)
 			return { artifact = result.outputs.artifact }
 		end,
 	})
+	local program_inputs = {
+		app = built.outputs.artifact,
+		uv = spec.uv.tool,
+		cache = spec.uv.cache_tool,
+		sh = core.native_tool("sh"),
+	}
+	-- Native tool deps (for example `ping`) are on the running app's PATH too.
+	for index, dep in ipairs(spec.deps) do
+		program_inputs[`dep{index}`] = dep
+	end
 	local program = core.program({
-		inputs = {
-			app = built.outputs.artifact,
-			uv = spec.uv.tool,
-			cache = spec.uv.cache_tool,
-			sh = core.native_tool("sh"),
-		},
+		inputs = program_inputs,
 		describe = function(exec, input)
+			local tools = { input.sh, input.uv, input.cache }
+			for index in ipairs(spec.deps) do
+				table.insert(tools, input[`dep{index}`])
+			end
 			local env = uv.cache_env(exec, input.cache)
 			env.IMP_PYTHON_BUILD_VERSION = spec.python_version
 			return {
@@ -132,7 +141,7 @@ local function python_app(options)
 					uv.uv_bin(exec, input.uv),
 				},
 				inputs = { exec.digest(input.app) },
-				tools = { input.sh, input.uv, input.cache },
+				tools = tools,
 				env = env,
 				display = `python run {spec.project.path}`,
 			}

@@ -65,6 +65,14 @@ return {
 			end
 		end)
 	end),
+	core.test.case("run puts native tool deps on the program's tools", function()
+		core.test.with_fake_toolchain_host(function()
+			local config = options()
+			config.deps = { core.native_tool("git") }
+			local description = core.test.resolve(python.python_app(config)[run.RUN])
+			assert(#description.tools == 4)
+		end)
+	end),
 	core.test.case("test reports failed and passed files", function()
 		core.test.with_fake_toolchain_host(function(host)
 			host.set_run_stdout(
