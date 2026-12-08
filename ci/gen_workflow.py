@@ -347,7 +347,6 @@ MACOS_EXCLUDED = {
         ],
         C_RULES_ON_MACOS_TASK,
     ),
-    # The layer archive uses GNU tar options.
 }
 
 

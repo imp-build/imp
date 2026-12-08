@@ -9,14 +9,15 @@ import subprocess
 import tarfile
 import tempfile
 
-# Layer digests of //images:derived. Each layer sets an explicit mode, so the
-# bytes do not depend on the host. A different digest on another platform
-# shows that the archive writer is not portable.
+# Layer and manifest digests of //images:derived. Each layer sets an explicit
+# mode, so the bytes do not depend on the host. A different digest on another
+# platform shows that the archive writer or the composition is not portable.
 LAYER_DIGESTS = [
     "sha256:3fefa7c2a27915e124defbec5c342ffd3b96a6bc885c5f6fe3ed8e2fb9542985",
     "sha256:5db6b23ec96a9a51302ef4e1762cf19cbfd499e4f9b3ead8d7cddc1d642f8c51",
     "sha256:44b0e19c35726417eca5a238e6b445e6ea87e460c3f921c1375529090e0c9fc7",
 ]
+MANIFEST_DIGEST = "sha256:c1d42bcb4a20bc18b34380763967bc4e21ce3c042db192520b3923bdc526ec88"
 
 WORKSPACE = '''require("@imp/rules/workflows/build")
 require("@imp/rules/workflows/package")
@@ -141,6 +142,7 @@ def main():
             base = inspect_archive(root / "dist/images/base/image.tar", 2)
             derived = inspect_archive(root / "dist/images/derived/image.tar", 3)
             assert derived[2] == LAYER_DIGESTS, derived[2]
+            assert derived[0] == MANIFEST_DIGEST, derived[0]
             snapshots.append((base, derived))
             # A leading dash in a root-relative source is a filename, not an option.
             (root / "-hello.txt").write_text("leading dash\n")

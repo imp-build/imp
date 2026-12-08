@@ -125,7 +125,7 @@ return {
 			local layer = find(host, "stage OCI layer 1 (/app)")
 			local compose, package = find(host, "compose OCI image"), find(host, "package OCI archive")
 			assert(layer.input_count == 2 and compose.input_count == 1 and package.input_count == 2)
-			assert(layer.argv[13] == "app" and layer.argv[15] == "0" and layer.argv[16] == "0")
+			assert(layer.argv[14] == "app" and layer.argv[16] == "0" and layer.argv[17] == "0")
 			for _, run in ipairs(host.runs) do
 				assert(not string.find(run.display or "", "crane", 1, true))
 			end
@@ -174,10 +174,10 @@ return {
 			local first, second = find(host, "stage OCI layer 1 (/one)"), find(host, "stage OCI layer 2 (/two)")
 			assert(first.outputs.tarball ~= second.outputs.tarball)
 			assert(
-				first.argv[10] == "layer"
-					and first.argv[14] == "0755"
-					and first.argv[15] == "12"
-					and first.argv[16] == "34"
+				first.argv[11] == "layer"
+					and first.argv[15] == "0755"
+					and first.argv[16] == "12"
+					and first.argv[17] == "34"
 			)
 			local compose = host.runs[#host.runs]
 			assert(compose.input_count == 3 and compose.argv[5] ~= compose.argv[6])

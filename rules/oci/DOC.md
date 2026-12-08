@@ -108,9 +108,12 @@ They are extracted into the shared `crane-toolchains` named cache.
 
 Image assembly emits one `linux/amd64` manifest. Layer and image archives
 come from `oci_tar.py`, which runs on CPython 3.13.0 through the uv toolchain.
-Entries are sorted and have zero times and numeric ownership, so the same
-inputs give the same digests on each platform. Image composition uses POSIX
-shell tools, `jq`, and `sha256sum`. Windows image assembly is unverified. The rule does not execute Dockerfiles or image commands.
+Entries are sorted and have zero times and numeric ownership. When a layer
+sets `mode`, the same inputs give the same layer digest on each platform.
+Without `mode`, the digest also depends on the source file modes on the host.
+Image composition uses POSIX shell tools, `jq`, and `sha256sum` (`shasum` on
+macOS). Windows image assembly is unverified. The rule does not execute
+Dockerfiles or image commands.
 Credential sourcing is not implemented. Do not assume an ambient Docker
 login is available in a sandbox.
 
