@@ -4,7 +4,12 @@ local build = require("@imp/rules/workflows/build")
 local package = require("@imp/rules/workflows/package")
 local publish = require("@imp/rules/workflows/publish")
 local crane = require("@imp/rules/oci/toolchain")
+local uv = require("@imp/rules/python/uv_toolchain")
 local output = core.output
+
+-- The archive writer runs on this CPython, so a change to the workspace
+-- Python runtime does not change layer or image digests.
+local PYTHON_VERSION = "3.13.0"
 
 local COMPOSE = [==[
 set -eu
@@ -186,22 +191,44 @@ local function tools(inputs, names)
 	return inputs
 end
 
+-- Add the inputs that oci_tar needs: uv, its cache, and the script.
+local function tar_inputs(inputs)
+	local toolchain = uv.graph_toolchain()
+	inputs.uv = toolchain.tool
+	inputs.uv_cache = toolchain.cache_tool
+	inputs.oci_tar = core.builtin_files({ root = "oci", include = { "oci_tar.py" } })
+	return inputs
+end
+
+-- Return an action that runs oci_tar.py with args. The task must have the
+-- tar_inputs inputs, and the action must stage inputs.oci_tar.
+local function tar_action(exec, inputs, args)
+	local argv = {
+		uv.uv_bin(exec, inputs.uv),
+		"run",
+		"--no-project",
+		"--no-progress",
+		"--managed-python",
+		"--python",
+		PYTHON_VERSION,
+		"--",
+		exec.paths(inputs.oci_tar)[1],
+	}
+	table.move(args, 1, #args, #argv + 1, argv)
+	return { argv = argv, env = uv.cache_env(exec, inputs.uv_cache) }
+end
+
 local function package_layout(layout)
 	return core.task({
 		display = "package OCI archive",
-		inputs = tools({ layout = layout }, { "sh", "mkdir", "tar" }),
+		inputs = tar_inputs({ layout = layout }),
 		outputs = { archive = output.artifact() },
 		run = function(exec, inputs)
+			local action = tar_action(exec, inputs, { "archive", "package/image.tar", exec.path(inputs.layout) })
 			local result = exec.action({
-				argv = {
-					"sh",
-					"-c",
-					'set -eu; umask 022; mkdir -p "$1"; tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner -C "$2" -cf "$1/image.tar" .',
-					"oci-package",
-					"package",
-					exec.path(inputs.layout),
-				},
-				inputs = { inputs.layout },
+				argv = action.argv,
+				env = action.env,
+				inputs = { inputs.layout, inputs.oci_tar },
 				outputs = { archive = output.directory("package") },
 				display = "package OCI archive",
 			})
@@ -266,21 +293,6 @@ local function oci_pull(options)
 	return image_result(layout, digest)
 end
 
-local LAYER = [==[
-set -eu
-umask 022
-root=$1; stage=$2; out=$3; dest=$4; mode=$5; uid=$6; gid=$7; shift 7
-prefix=""; if [ "$root" != "." ]; then prefix="$root/"; fi
-mkdir -p "$stage/$dest"
-for f in "$@"; do
-  rel="${f#"$prefix"}"; target="$stage/$dest/$rel"
-  parent=$(dirname "$target"); mkdir -p "$parent"
-  cp -- "$f" "$target"
-  if [ -n "$mode" ]; then chmod "$mode" "$target"; fi
-done
-tar --sort=name --mtime="@0" --owner="$uid" --group="$gid" --numeric-owner -C "$stage" -cf "$out" .
-]==]
-
 local function layer_tarball(root, layer, index)
 	local destination = destination_path(layer.path)
 	if #list(layer.srcs, "OCI layer srcs") == 0 then
@@ -288,7 +300,7 @@ local function layer_tarball(root, layer, index)
 	end
 	local sources = core.files({ root = root, include = layer.srcs, exclude = layer.exclude or {} })
 	return core.task({
-		inputs = tools({ sources = sources }, { "sh", "mkdir", "dirname", "cp", "tar", "chmod" }),
+		inputs = tar_inputs({ sources = sources }),
 		outputs = { tarball = output.artifact() },
 		run = function(exec, inputs)
 			local paths = exec.paths(inputs.sources)
@@ -296,25 +308,21 @@ local function layer_tarball(root, layer, index)
 				error(`oci_build layer {index}: no files matched 'srcs'`, 0)
 			end
 			table.sort(paths)
-			local argv = {
-				"sh",
-				"-c",
-				LAYER,
-				"oci-layer-tar",
-				root,
-				`layer-stage-{index}`,
+			local args = {
+				"layer",
 				`layer-{index}.tar`,
+				root,
 				destination,
 				if layer.mode ~= nil then tostring(layer.mode) else "",
 				tostring(layer.uid or 0),
 				tostring(layer.gid or 0),
 			}
-			for _, path in ipairs(paths) do
-				table.insert(argv, path)
-			end
+			table.move(paths, 1, #paths, #args + 1, args)
+			local action = tar_action(exec, inputs, args)
 			local result = exec.action({
-				argv = argv,
-				inputs = { inputs.sources },
+				argv = action.argv,
+				env = action.env,
+				inputs = { inputs.sources, inputs.oci_tar },
 				outputs = { tarball = output.file(`layer-{index}.tar`) },
 				display = `stage OCI layer {index} ({layer.path})`,
 			})

@@ -51,6 +51,8 @@ with `image.layout`, `image.digest`, `BUILD`, and `PACKAGE` fields.
 `oci_build` requires a base image object or `"scratch"`, and a non-empty
 `layers` list. It returns the same image shape. Each layer requires `srcs`
 and `path`; optional fields are `exclude`, `mode`, `uid`, and `gid`.
+`mode` is an octal string, for example `"0755"`. Without `mode`, a file keeps
+its source mode without group and other write bits. Directories are `0755`.
 Ownership defaults to zero. File paths below the source root remain below
 the destination: `bin/server` at `/app` becomes `/app/bin/server`.
 `source_base` defaults to the declaring BUILD package; `path` defaults to
@@ -104,9 +106,11 @@ They are extracted into the shared `crane-toolchains` named cache.
 
 ### Limits and verification
 
-Image assembly emits one `linux/amd64` manifest and uses POSIX shell tools,
-GNU tar, `jq`, and `sha256sum`. macOS and Windows image assembly are
-unverified. The rule does not execute Dockerfiles or image commands.
+Image assembly emits one `linux/amd64` manifest. Layer and image archives
+come from `oci_tar.py`, which runs on CPython 3.13.0 through the uv toolchain.
+Entries are sorted and have zero times and numeric ownership, so the same
+inputs give the same digests on each platform. Image composition uses POSIX
+shell tools, `jq`, and `sha256sum`. Windows image assembly is unverified. The rule does not execute Dockerfiles or image commands.
 Credential sourcing is not implemented. Do not assume an ambient Docker
 login is available in a sandbox.
 
