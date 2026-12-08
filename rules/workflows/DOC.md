@@ -44,7 +44,7 @@ Rule modules give these result shapes. Luau result fields use `snake_case`:
 | `LINT` | `{ ok, output?, paths?, fixed?, fix_applied? }`, or a table with that table in its `result` field. `fixed` is an artifact with the fixed sources under `fixed/`. |
 | `PACKAGE` | One artifact. The goal writes it to `dist/<package>/<target>`, or to `dist/<package>/<filename>` for a shared library. |
 | `PUBLISH` | A task whose actions change a registry. The goal reports the selected roots. |
-| `RUN` | `{ argv, env?, display?, tools?, digest }` for a full program, one executable artifact, or `{ executable, executable_path }`, such as the `run` task of `binary_product()`. |
+| `RUN` | `{ argv, env?, passthrough_env?, display?, tools?, inputs }` (or `digest` in place of `inputs`) for a full program, one executable artifact, or `{ executable, executable_path }`, such as the `run` task of `binary_product()`. |
 | `VSCODE` | Odin metadata with `has_main`, `is_test`, and an optional bundle-relative `executable_path`. |
 | `TEST` | A list of `{ name, ok, output? }` units. `core.test_root()` makes this list from `.test.luau` modules. |
 

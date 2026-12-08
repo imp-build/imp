@@ -3335,6 +3335,7 @@ async fn describe_program_scoped(
             "program description display must be a string",
         ));
     }
+    let mut env_entries = Vec::new();
     if let Some(env) = result.get::<Option<LuaTable>>("env")? {
         for pair in env.clone().pairs::<LuaValue, LuaValue>() {
             let (key, value) = pair?;
@@ -3344,12 +3345,35 @@ async fn describe_program_scoped(
                 ));
             }
         }
-        action_env_entries(Some(&env))
+        env_entries = action_env_entries(Some(&env))
             .map_err(|error| LuaError::external(format!("program description env: {error}")))?;
+    }
+    match result.get::<LuaValue>("passthrough_env")? {
+        LuaValue::Nil => {}
+        LuaValue::Table(passthrough) => {
+            let names =
+                program_passthrough_names(Some(&passthrough), &env_entries, "program description")
+                    .map_err(LuaError::external)?;
+            result.set("passthrough_env", lua.create_sequence_from(names)?)?;
+        }
+        _ => {
+            return Err(LuaError::external(
+                "program description passthrough_env must be a dense list of strings",
+            ));
+        }
     }
     for pair in result.clone().pairs::<String, LuaValue>() {
         let (key, _) = pair?;
-        if !["argv", "env", "display", "inputs", "tools"].contains(&key.as_str()) {
+        if ![
+            "argv",
+            "env",
+            "passthrough_env",
+            "display",
+            "inputs",
+            "tools",
+        ]
+        .contains(&key.as_str())
+        {
             return Err(LuaError::external(format!(
                 "program description does not accept '{key}'"
             )));
@@ -6240,6 +6264,46 @@ fn action_env_entries(action_env: Option<&LuaTable>) -> Result<Vec<(String, Stri
     Ok(entries)
 }
 
+/// Read the `passthrough_env` list of a program: the names of host variables
+/// that only that program receives. `what` names the caller in errors. A name
+/// must not also be in `env`, and a `NAME=value` entry belongs in `env`.
+fn program_passthrough_names(
+    passthrough: Option<&LuaTable>,
+    env: &[(String, String)],
+    what: &str,
+) -> Result<Vec<String>> {
+    let Some(passthrough) = passthrough else {
+        return Ok(Vec::new());
+    };
+    let length = passthrough.raw_len();
+    let mut names = Vec::with_capacity(length);
+    for pair in passthrough.clone().pairs::<LuaValue, LuaValue>() {
+        let (key, value) = pair.map_err(|error| anyhow::anyhow!(error.to_string()))?;
+        let valid_key =
+            matches!(key, LuaValue::Integer(index) if index >= 1 && index as usize <= length);
+        let LuaValue::String(name) = value else {
+            bail!("{what} passthrough_env must be a dense list of strings");
+        };
+        if !valid_key {
+            bail!("{what} passthrough_env must be a dense list of strings");
+        }
+        let name = name.to_string_lossy().to_string();
+        if name.is_empty() || name.contains('=') || name.contains('\0') {
+            bail!(
+                "{what} passthrough_env entry '{name}' must be a host variable name; set fixed values in env"
+            );
+        }
+        if env.iter().any(|(fixed, _)| *fixed == name) {
+            bail!("{what} names '{name}' in both env and passthrough_env");
+        }
+        names.push(name);
+    }
+    if names.len() != length {
+        bail!("{what} passthrough_env must be a dense list of strings");
+    }
+    Ok(names)
+}
+
 /// One action-local relocation of a captured file set.
 struct MappedActionInput {
     from: String,
@@ -7059,7 +7123,7 @@ async fn run_program(
         let (key, _) = pair.map_err(lua_error)?;
         if !matches!(
             key.as_str(),
-            "argv" | "display" | "env" | "inputs" | "tools"
+            "argv" | "display" | "env" | "passthrough_env" | "inputs" | "tools"
         ) {
             bail!("core.run_program options do not accept '{key}'");
         }
@@ -7109,6 +7173,16 @@ async fn run_program(
         .unwrap_or_default();
     argv.extend(run_args);
     let env_entries = action_env_entries(env.as_ref())?;
+    let passthrough = match options
+        .get::<LuaValue>("passthrough_env")
+        .map_err(lua_error)?
+    {
+        LuaValue::Nil => None,
+        LuaValue::Table(passthrough) => Some(passthrough),
+        _ => bail!("core.run_program passthrough_env must be a dense list of strings"),
+    };
+    let passthrough_names =
+        program_passthrough_names(passthrough.as_ref(), &env_entries, "core.run_program")?;
 
     let fake_run = host.borrow().fakes.run.clone();
     if fake_run.is_none() && !host.borrow().goal_callback_active {
@@ -7124,6 +7198,13 @@ async fn run_program(
             env.set(name, value).map_err(lua_error)?;
         }
         record.set("env", env).map_err(lua_error)?;
+        record
+            .set(
+                "passthrough_env",
+                lua.create_sequence_from(passthrough_names)
+                    .map_err(lua_error)?,
+            )
+            .map_err(lua_error)?;
         record.set("inputs", digests).map_err(lua_error)?;
         record
             .set(
@@ -7167,7 +7248,10 @@ async fn run_program(
         tool_values,
         "core.run_program",
     )?;
+    // Bare names forward the host value to this program only. The program is
+    // impure and not cached, so the values do not key any action.
     let mut env = configured_passthrough_entries(&configuration.borrow())?;
+    env.extend(passthrough_names);
     env.extend(
         env_entries
             .into_iter()
@@ -8938,6 +9022,16 @@ return { core.test.case("program description", function()
             return table.freeze({ argv = { "sh", "-c", "true" }, tools = { input.sh } })
         end }))
         assert(type(tool_only.inputs) == "table" and next(tool_only.inputs) == nil)
+        assert(tool_only.passthrough_env == nil)
+        local forwarding = core.test.resolve(core.program({ describe = function()
+            return table.freeze({ argv = { "sh" }, env = { FIXED = "1" }, passthrough_env = table.freeze({ "HOST_A", "HOST_B" }) })
+        end }))
+        assert(#forwarding.passthrough_env == 2 and forwarding.passthrough_env[2] == "HOST_B")
+        for _, passthrough in ipairs({ "HOST_A", { 42 }, { "" }, { "A=B" }, { [1] = "A", [3] = "B" }, { name = "A" }, { "FIXED" } }) do
+            fails(function() core.test.resolve(core.program({ describe = function()
+                return { argv = { "sh" }, env = { FIXED = "1" }, passthrough_env = passthrough }
+            end })) end, "program description")
+        end
         for _, description in ipairs({ {}, { argv = {} }, { argv = { "" } }, { argv = { 42 } },
             { argv = { "sh" }, inputs = { 42 } }, { argv = { "sh" }, env = { BAD = true } },
             { argv = { "sh" }, display = 42 }, { argv = { [1] = "sh", [3] = "true" } },
@@ -9531,10 +9625,12 @@ return {
                 argv = { "prog", "--flag" },
                 display = "run //:prog",
                 inputs = { "digest-a", { digest = "digest-b" } },
+                passthrough_env = { "HOST_A" },
             })
             assert(result.exit_code == 0)
             local run = host.runs[1]
             assert(run.program == true and run.display == "run //:prog")
+            assert(#run.passthrough_env == 1 and run.passthrough_env[1] == "HOST_A")
             assert(#run.argv == 2 and run.argv[2] == "--flag")
             assert(run.inputs[1] == "digest-a" and run.inputs[2] == "digest-b")
             assert(run.impure and run.sandbox and run.workspace_cwd and run.stream)
@@ -9546,6 +9642,16 @@ return {
             expect_error("core.run_program options do not accept 'cwd'", core.run_program, {
                 argv = { "prog" },
                 cwd = ".",
+            })
+            expect_error(
+                "core.run_program passthrough_env entry 'A=B' must be a host variable name; set fixed values in env",
+                core.run_program,
+                { argv = { "prog" }, passthrough_env = { "A=B" } }
+            )
+            expect_error("core.run_program names 'A' in both env and passthrough_env", core.run_program, {
+                argv = { "prog" },
+                env = { A = "1" },
+                passthrough_env = { "A" },
             })
         end)
         expect_error("core.run_program() can only run in a goal callback", core.run_program, {
@@ -9894,6 +10000,87 @@ return {
         assert_eq!(
             fs::read_to_string(workspace_root.path().join("ran.txt")).unwrap(),
             "one,two,"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn run_program_forwards_passthrough_env_to_the_program_only() {
+        const NAME: &str = "IMP_TEST_PROGRAM_PASSTHROUGH";
+        // Remove the variable also when the test fails.
+        struct RemoveVar;
+        impl Drop for RemoveVar {
+            fn drop(&mut self) {
+                std::env::remove_var(NAME);
+            }
+        }
+        std::env::set_var(NAME, "from-host");
+        let _remove = RemoveVar;
+        let workspace_root = tempfile::tempdir().unwrap();
+        let rules_root = rules_tempdir();
+        fs::create_dir_all(rules_root.path().join("launch")).unwrap();
+        fs::write(
+            rules_root.path().join("launch/index.luau"),
+            r#"
+local core = require("@imp/core")
+return {
+    LAUNCH = core.goal("launch", function(roots)
+        local action = roots[1].result
+        core.run_program({
+            argv = {
+                "sh", "-c",
+                'printf "%s" "${IMP_TEST_PROGRAM_PASSTHROUGH-unset}" > program.txt && cat "$IMP_SANDBOX_ROOT/$1" > action.txt',
+                "launch", action.path,
+            },
+            display = "launch",
+            inputs = { action },
+            passthrough_env = { "IMP_TEST_PROGRAM_PASSTHROUGH" },
+        })
+    end),
+}
+"#,
+        )
+        .unwrap();
+        fs::write(
+            workspace_root.path().join("BUILD.luau"),
+            r#"
+local core = require("@imp/core")
+local launch = require("@imp/rules/launch")
+local output = core.output
+local seen = core.task({
+    inputs = { sh = core.native_tool("sh") },
+    outputs = { file = output.artifact() },
+    run = function(exec)
+        local result = exec.action({
+            argv = { "sh", "-c", 'mkdir -p out; printf "%s" "${IMP_TEST_PROGRAM_PASSTHROUGH-unset}" > out/seen.txt' },
+            outputs = { file = output.file("out/seen.txt") },
+        })
+        return { file = result.outputs.file }
+    end,
+})
+return { seen = { [launch.LAUNCH] = seen } }
+"#,
+        )
+        .unwrap();
+        let mut runtime = LuauWorkspace::new(workspace_root.path(), rules_root.path()).unwrap();
+        let roots = runtime.load_modules().await.unwrap();
+        execute_workflow(
+            &mut runtime,
+            &roots,
+            "launch",
+            &["//:seen"],
+            serde_json::json!({}),
+            &[],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(workspace_root.path().join("program.txt")).unwrap(),
+            "from-host"
+        );
+        assert_eq!(
+            fs::read_to_string(workspace_root.path().join("action.txt")).unwrap(),
+            "unset"
         );
     }
 

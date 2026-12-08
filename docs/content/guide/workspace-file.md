@@ -61,7 +61,9 @@ and `--level` override their corresponding settings.
 
 `imp.passthrough_env` accepts bare environment names and fixed `NAME=value`
 entries. The resolved environment contributes to action identity. Declare
-only variables that the workspace needs.
+only variables that the workspace needs. If only one `run` program needs a
+host variable, name it in the `passthrough_env` list of that program
+description. That variable then does not go into any build action.
 
 **Runnable example**
 

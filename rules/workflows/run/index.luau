@@ -5,8 +5,8 @@
 --
 -- A `RUN` root resolves to one of these shapes:
 --
---   { argv, env?, display?, tools?, inputs }   a core.program description
---   { argv, env?, display?, tools?, digest }   a legacy single-digest description
+--   { argv, env?, passthrough_env?, display?, tools?, inputs }   a core.program description
+--   { argv, env?, passthrough_env?, display?, tools?, digest }   a legacy single-digest description
 --   { digest, path }                           one built executable artifact
 --   { executable, executable_path? }           one executable with its path
 --
@@ -38,6 +38,7 @@ local function program_for(address, result)
 		return {
 			argv = result.argv,
 			env = result.env,
+			passthrough_env = result.passthrough_env,
 			tools = result.tools,
 			inputs = result.inputs or { result.digest },
 			display = result.display or `run {address}`,

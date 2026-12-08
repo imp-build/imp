@@ -154,7 +154,8 @@ The recorder tables contain these fields:
   declared path). Plain file-set inputs have no entry in `inputs`. File-set mappings have the
   entries described in "Stage a file set under a prefix". A faked
   `core.run_program` call adds an entry with `program = true`, `argv` (with
-  the program arguments), `display`, `env`, `inputs` (digests), and the run
+  the program arguments), `display`, `env`, `passthrough_env` (names),
+  `inputs` (digests), and the run
   policy fields `impure`, `sandbox`, `workspace_cwd`, and `stream`.
 - `set_run_stdout(display, text)`, `set_run_stderr(display, text)`, and
   `set_run_exit_code(display, code)` (run and toolchain host fakes only): set
@@ -415,7 +416,7 @@ modules:
 | `core.diff_digests(before, after)` | Compares two CAS tree digests and returns a list of `{ type, path }` entries. `type` is `added`, `removed`, or `modified`. When all of a directory is added or removed, the list has one entry for the directory and no entries for its files. When a path changes between a file, a directory, and a symbolic link, the list has one `modified` entry for that path. | `diffDigests(before, after)` |
 | `core.generate_build(check)` | Requires an active goal callback in both check and write modes; otherwise fails with `core.generate_build() can only run in a goal callback`. Runs the registered BUILD generators. When `check` is false, writes the changed `BUILD.luau` files. Returns `{ changed, checked }`: the paths that changed or are stale, and the paths that the generators produced. The workflow reports the result. In check mode, the workflow fails the goal when a path is stale. | None. The JavaScript runtime runs BUILD generators in its host. |
 | `core.write_workspace(path, digest, { from?, merge? }?)` | Publishes a CAS artifact to the workspace. `merge = true` overlays files under the destination prefix and preserves unrelated files. With `merge`, `from` must select a directory; case aliases in the source tree, existing destination symlinks, and file/directory conflicts fail before publication. The default replaces the destination. Requires an active goal callback; otherwise fails with `core.write_workspace() can only run in a goal callback`. A `core.test.with_fake_write_workspace` scope records calls outside goal callbacks without writing files. | `writeWorkspace` |
-| `core.run_program({ argv, display?, env?, inputs?, tools? })` | Runs one interactive program and returns `{ exit_code, stdout, stderr }`. `inputs` holds digests or artifact tables to stage, and `tools` holds tool handles. The host sets the `run` policy: the program is impure and sandboxed, starts in the real workspace, streams its output, and receives `core.run_args()` after `argv`. A nonzero exit fails the call. Outside a goal function, the call fails with `core.run_program() can only run in a goal callback`, except in a `core.test.with_fake_run` scope. | `runFromTemplate(runTemplate(opts), { args: runArgs(), sandbox: true, workspaceCwd: true, impure: true, stream: true })` |
+| `core.run_program({ argv, display?, env?, passthrough_env?, inputs?, tools? })` | Runs one interactive program and returns `{ exit_code, stdout, stderr }`. `inputs` holds digests or artifact tables to stage, and `tools` holds tool handles. `passthrough_env` lists host variable names that only this program receives. The host sets the `run` policy: the program is impure and sandboxed, starts in the real workspace, streams its output, and receives `core.run_args()` after `argv`. A nonzero exit fails the call. Outside a goal function, the call fails with `core.run_program() can only run in a goal callback`, except in a `core.test.with_fake_run` scope. | `runFromTemplate(runTemplate(opts), { args: runArgs(), sandbox: true, workspaceCwd: true, impure: true, stream: true })` |
 
 `exec.actions(requests)` runs a dense list of independent action requests
 concurrently within the scheduler limits. Each request accepts the same options
@@ -1201,8 +1202,12 @@ separate migration task.
 For rule authors, `core.program({ inputs, describe })` declares an interactive
 program for a `RUN` slot. The host resolves its input tasks before it calls
 `describe(exec, inputs)` with the captured package context. The callback returns
-`{ argv, env?, display?, inputs?, tools? }`. `argv` is non-empty; `env` maps
-names to strings; description `inputs` contains digest strings. `tools` contains
+`{ argv, env?, passthrough_env?, display?, inputs?, tools? }`. `argv` is
+non-empty; `env` maps names to strings; description `inputs` contains digest
+strings. `passthrough_env` lists host variable names that the program receives
+with their host values. An unset variable is omitted. These variables do not go
+into any build action environment or action key. A `NAME=value` entry, or a
+name that is also in `env`, is an error. `tools` contains
 live tool handles declared in the program inputs. Omitted description `inputs`
 and `tools` default to empty lists. The host rejects a missing or empty `argv`
 and invalid field types before the run goal can launch the program. Handles do not pass
