@@ -7922,6 +7922,94 @@ return { app = core.task({ run = function() end }) }
         );
     }
 
+    /// `imp targets` over the cross-module Odin fixture loads every BUILD
+    /// module. Then it expands each root. The BUILD walk must not run
+    /// `gen/BUILD` a second time when `main/BUILD` requires it. A second run
+    /// makes two `odin_package` specs at one generated path, and the
+    /// expansion of `main` fails. A rule test case cannot find this problem.
+    /// It evaluates only its test module.
+    #[tokio::test]
+    async fn cross_module_odin_fixture_expands_after_build_walk() {
+        let rules_root = crate::loader::RulesSource::discover()
+            .root()
+            .expect("tests need the repository rules tree")
+            .to_owned();
+        let workspace = tempfile::tempdir().unwrap();
+        let fixture = "rules/odin/example/cross_module";
+        for file in [
+            "gen/BUILD.luau",
+            "gen/gen.odin",
+            "main/BUILD.luau",
+            "main/main.odin",
+        ] {
+            let destination = workspace.path().join(fixture).join(file);
+            fs::create_dir_all(destination.parent().unwrap()).unwrap();
+            fs::copy(
+                rules_root.join("odin/example/cross_module").join(file),
+                destination,
+            )
+            .unwrap();
+        }
+        fs::write(
+            workspace.path().join("imp.workspace.luau"),
+            r#"
+require("@imp/rules/workflows/build")
+require("@imp/rules/odin").odin_toolchain("dev-2026-03", { default = true })
+return {}
+"#,
+        )
+        .unwrap();
+        let live = crate::spike::load_workspace_with_rules(
+            workspace.path(),
+            crate::loader::RulesSource::discover(),
+        )
+        .await
+        .unwrap();
+        // The expansion runs the Odin source analyzer. The test gives a fake
+        // analyzer result, as `core.test.with_fake_toolchain_host` does.
+        {
+            let runtime = live.luau.borrow();
+            let lua = runtime.lua().unwrap();
+            let recorder = lua.create_table().unwrap();
+            recorder.set("runs", lua.create_table().unwrap()).unwrap();
+            recorder.set("calls", lua.create_table().unwrap()).unwrap();
+            install_run_controls(&lua, &recorder).unwrap();
+            let analysis = serde_json::json!({ "files": {
+                format!("{fixture}/main/main.odin"): { "imports": ["core:fmt", "../gen"], "hasMainEntrypoint": true },
+                format!("{fixture}/gen/gen.odin"): { "imports": [], "hasMainEntrypoint": false },
+            } });
+            recorder
+                .get::<LuaFunction>("set_run_stdout")
+                .unwrap()
+                .call::<()>(("tree-sitter analyze Odin sources", analysis.to_string()))
+                .unwrap();
+            let mut host = runtime.host.borrow_mut();
+            host.fakes.run = Some(recorder.clone());
+            host.fakes.toolchain = Some(recorder);
+            host.fakes.platform = Some(("linux".to_owned(), "x86_64".to_owned()));
+        }
+        let resolution = crate::spike::resolve_graph_with_expansion(
+            &live,
+            workspace.path(),
+            None,
+            &["//...".to_owned()],
+            &crate::selector::SelectorContext::root(),
+            false,
+            None,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{error:#}"));
+        let addresses: Vec<_> = resolution
+            .roots
+            .iter()
+            .map(|root| root.address.as_str())
+            .collect();
+        assert!(
+            addresses.contains(&"//rules/odin/example/cross_module/main:main#program"),
+            "{addresses:?}"
+        );
+    }
+
     #[tokio::test]
     async fn exact_files_ownership_and_change_detection_use_literal_paths() {
         let root = tempfile::tempdir().unwrap();
