@@ -271,10 +271,12 @@ jobs:
 
   windows:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
+    env:
+      MSYS_NO_PATHCONV: 1
     steps:
       - uses: actions/checkout@v4
 

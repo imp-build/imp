@@ -523,8 +523,11 @@ JOBS = [
         # rules resolve as native tools.
         "id": "windows",
         "runs_on": "windows-latest",
-        "timeout_minutes": 120,
+        "timeout_minutes": 180,
         "defaults": {"run": {"shell": "bash"}},
+        # Git Bash changes an argument that starts with `/` to a Windows
+        # path, thus `//...` becomes `/...`. Imp selectors start with `//`.
+        "env": {"MSYS_NO_PATHCONV": 1},
         "steps": platform_steps(WINDOWS),
     },
     {

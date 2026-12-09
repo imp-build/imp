@@ -22,6 +22,12 @@ pub struct SelectorContext {
 
 impl SelectorContext {
     pub fn for_invocation(workspace_root: &Path, current_dir: &Path) -> Result<Self> {
+        // `find_workspace_root` gives a canonical root. Compare it with the
+        // canonical form of `current_dir`, because the two names of one
+        // directory can differ: a Windows 8.3 short name (`RUNNER~1`) or a
+        // symbolic link.
+        let canonical = dunce::canonicalize(current_dir);
+        let current_dir = canonical.as_deref().unwrap_or(current_dir);
         let relative = current_dir.strip_prefix(workspace_root).with_context(|| {
             format!(
                 "invocation directory {} is outside workspace {}",
@@ -768,6 +774,22 @@ mod tests {
         // empty key is rejected rather than silently matching the parent.
         assert!(context.parse("//tools:bad/name#key").is_err());
         assert!(context.parse("//tools:scripts#").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invocation_package_uses_the_canonical_current_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(directory.path()).unwrap();
+        let workspace = root.join("workspace");
+        std::fs::create_dir_all(workspace.join("foo/bar")).unwrap();
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(&workspace, &alias).unwrap();
+
+        let context =
+            SelectorContext::for_invocation(&workspace, &alias.join("foo/bar")).unwrap();
+
+        assert_eq!(context.package, "foo/bar");
     }
 
     #[test]

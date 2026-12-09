@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Run one CI check and keep its command, exit code, and output as evidence.
 
-Usage: ci/run_check.py <name> -- <command> [<argument>...]
+Usage: ci/run_check.py [--timeout <seconds>] <name> -- <command> [<argument>...]
        ci/run_check.py --exclude <name> <task>
        ci/run_check.py --gate
 
 The output goes to the step log and to ci-evidence/<name>.log. The script
 appends one row to ci-evidence/summary.tsv and exits with the exit code of the
-command. A command that cannot start gets exit code 127.
+command. A command that cannot start gets exit code 127. A command that runs
+longer than the timeout (default 2700 seconds) is stopped, with its child
+processes, and gets exit code 124. Thus one check that does not stop cannot
+use all the time of the job and remove the evidence of the later checks.
 
 --exclude records a check that the job does not run, and the task that owns
 it. --gate prints the summary and fails if a check has a non-zero exit code.
@@ -15,15 +18,22 @@ The job runs each check even when an earlier check fails, and runs the gate
 last. A workflow uploads ci-evidence/ as an artifact.
 """
 
+import os
 import shlex
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 EVIDENCE = Path("ci-evidence")
 SUMMARY = EVIDENCE / "summary.tsv"
 EXCLUDED = "excluded"
+TIMEOUT = 2700
+TIMED_OUT = 124
+# After a timeout, the seconds to wait for the rest of the output.
+OUTPUT_GRACE = 5
 
 
 def append_row(name, exit_code, seconds, command):
@@ -48,7 +58,21 @@ def gate():
         sys.exit(f"failed checks: {', '.join(failed)}")
 
 
-def run(name, command):
+def stop_tree(process):
+    """Stop `process` and its child processes. A child that keeps the output
+    pipe open would otherwise keep the output loop open."""
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(process.pid)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
+        os.killpg(process.pid, signal.SIGKILL)
+
+
+def run(name, command, timeout):
     EVIDENCE.mkdir(exist_ok=True)
     started = time.monotonic()
     with open(EVIDENCE / f"{name}.log", "wb") as log:
@@ -56,7 +80,10 @@ def run(name, command):
         log.flush()
         try:
             process = subprocess.Popen(
-                command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=os.name != "nt",
             )
         except OSError as error:
             message = f"cannot start command: {error}\n"
@@ -65,11 +92,31 @@ def run(name, command):
             code = 127
         else:
             assert process.stdout is not None
-            for chunk in process.stdout:
-                sys.stdout.buffer.write(chunk)
-                sys.stdout.buffer.flush()
-                log.write(chunk)
-            code = process.wait()
+            output = process.stdout
+
+            def copy_output():
+                for chunk in output:
+                    sys.stdout.buffer.write(chunk)
+                    sys.stdout.buffer.flush()
+                    log.write(chunk)
+
+            # A thread copies the output, so that a timeout does not wait
+            # for the pipe. A detached child (an MSYS background process on
+            # Windows) can keep the pipe open after the stop.
+            reader = threading.Thread(target=copy_output, daemon=True)
+            reader.start()
+            try:
+                code = process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                stop_tree(process)
+                process.wait()
+                reader.join(OUTPUT_GRACE)
+                message = f"stopped after the timeout of {timeout} seconds\n"
+                sys.stdout.write(message)
+                log.write(message.encode())
+                code = TIMED_OUT
+            else:
+                reader.join()
         log.write(f"exit: {code}\n".encode())
     seconds = time.monotonic() - started
     append_row(name, code, f"{seconds:.1f}", shlex.join(command))
@@ -79,12 +126,16 @@ def run(name, command):
 
 def main():
     arguments = sys.argv[1:]
+    timeout = TIMEOUT
+    if len(arguments) >= 2 and arguments[0] == "--timeout":
+        timeout = int(arguments[1])
+        arguments = arguments[2:]
     if arguments == ["--gate"]:
         gate()
     elif len(arguments) == 3 and arguments[0] == "--exclude":
         append_row(arguments[1], EXCLUDED, "0.0", arguments[2])
     elif len(arguments) >= 3 and arguments[1] == "--":
-        run(arguments[0], arguments[2:])
+        run(arguments[0], arguments[2:], timeout)
     else:
         sys.exit(__doc__)
 
