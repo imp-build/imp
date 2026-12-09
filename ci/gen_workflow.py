@@ -10,9 +10,10 @@ Jobs chain: `build` compiles the imp binary once and uploads it as an
 artifact; `check`, `package`, and `deploy` download that artifact and run it
 "installed" instead of each doing their own cargo build/run.
 
-The `macos` job builds imp natively on a macOS runner and runs the checks of
-MACOS_CHECKS. It keeps each command, exit code, and output as the
-`macos-evidence` artifact (see ci/run_check.py).
+The `macos` and `windows` jobs build imp natively on their runners and run the
+checks of platform_checks(), less the excluded checks of the platform. Each job
+keeps each command, exit code, and output as its `<platform>-evidence`
+artifact (see ci/run_check.py).
 
 The release workflow builds packaged Linux and Windows binaries for main pushes
 and version tags. Main pushes update one rolling draft release, while version
@@ -114,6 +115,7 @@ BUILD_STEPS = [
 # Imp uses the platform user-cache directory (crates/imp-store/src/cache.rs).
 LINUX_CACHE_ROOT = "~/.cache/imp"
 MACOS_CACHE_ROOT = "~/Library/Caches/imp"
+WINDOWS_CACHE_ROOT = "~/AppData/Local/imp/cache"
 
 
 # The named cache shards each scope by the first two hex characters of its
@@ -277,55 +279,64 @@ PACKAGE_SMOKE_STEPS = [
 ]
 
 MACOS_IMP = "target/release/imp"
+WINDOWS_IMP = "target/release/imp.exe"
 C_RULES_ON_MACOS_TASK = "imp:2026-10-29-provide-c-rules-provider-on-macos"
-MACOS_EVIDENCE_ARTIFACT = "macos-evidence"
 
-# The native macOS checks. Each runs through ci/run_check.py, which keeps the
-# command, exit code, and output under ci-evidence/ for the evidence artifact.
-# The checks run on the full workspace, not on --changed-since: platform
-# defects do not follow the changed files.
-MACOS_CHECKS = [
-    # The lockfile check is the short native-tool check (curl and
-    # `shasum -a 256`), so it runs before the long checks.
-    (
-        "lockfiles",
+
+def platform_checks(imp, script=""):
+    """The native checks of a platform job. Each runs through ci/run_check.py,
+    which keeps the command, exit code, and output under ci-evidence/ for the
+    evidence artifact. The checks run on the full workspace, not on
+    --changed-since: platform defects do not follow the changed files.
+
+    `script` is the prefix that starts a shell script. Windows cannot start a
+    `#!` script directly, so its checks start the script through `sh`.
+    """
+    return [
+        # The lockfile check is the short native-tool check (curl and the
+        # SHA-256 tool), so it runs before the long checks. It also writes a
+        # lockfile that is larger than the Windows command-line limit.
         (
-            "python3 -B rules/workflows/lockfiles/testdata/consumer_check.py "
-            f"--imp {MACOS_IMP} --real-lockfile"
+            "lockfiles",
+            (
+                "python3 -B rules/workflows/lockfiles/testdata/consumer_check.py "
+                f"--imp {imp} --real-lockfile"
+            ),
         ),
-    ),
-    ("generate-check", f"{MACOS_IMP} generate {SITE_CHECK_TARGET} --check"),
-    ("fmt", f"{MACOS_IMP} fmt --check //..."),
-    ("lint", f"{MACOS_IMP} lint //..."),
-    ("test", f"{MACOS_IMP} test //..."),
-    # --no-fail-fast: one failing suite must not hide the results of the others.
-    # The repository workspace test loads the C rules (C_RULES_ON_MACOS_TASK).
-    (
-        "cargo-test",
+        ("generate-check", f"{imp} generate {SITE_CHECK_TARGET} --check"),
+        ("fmt", f"{imp} fmt --check //..."),
+        ("lint", f"{imp} lint //..."),
+        ("test", f"{imp} test //..."),
+        # --no-fail-fast: one failing suite must not hide the results of the
+        # others. The repository workspace test loads the C rules
+        # (C_RULES_ON_MACOS_TASK on macOS).
         (
-            "cargo test --workspace --locked --no-fail-fast -- "
-            "--skip repository_luau_workspace_tests_pass"
+            "cargo-test",
+            (
+                "cargo test --workspace --locked --no-fail-fast -- "
+                "--skip repository_luau_workspace_tests_pass"
+            ),
         ),
-    ),
-    ("luau-workspace", f"python3 ci/check_luau_workspace.py --imp {MACOS_IMP}"),
-    ("docs-lint", f"{MACOS_IMP} lint //docs"),
-    ("docs-test", f"{MACOS_IMP} test //docs"),
-    *(
-        (f"consumer-{name}", f"python3 -B {path} --imp {MACOS_IMP}")
-        for name, path in [
-            ("imp-generate", "rules/imp/testdata/generate_consumer_check.py"),
-            ("js", "rules/js/testdata/consumer_check.py"),
-            ("js-biome", "rules/js/biome/testdata/consumer_check.py"),
-            ("oci", "rules/oci/testdata/consumer_check.py"),
-            ("odin", "rules/odin/testdata/consumer_check.py"),
-            ("odin-vscode", "rules/odin/vscode/testdata/consumer_check.py"),
-            ("python", "rules/python/testdata/consumer_check.py"),
-            ("python-ruff", "rules/python/ruff/testdata/consumer_check.py"),
-            ("treesitter", "rules/treesitter/testdata/consumer_check.py"),
-            ("zola", "rules/zola/testdata/consumer_check.py"),
-        ]
-    ),
-]
+        ("luau-workspace", f"python3 ci/check_luau_workspace.py --imp {imp}"),
+        ("docs-lint", f"{imp} lint //docs"),
+        ("docs-test", f"{imp} test //docs"),
+        *(
+            (f"consumer-{name}", f"python3 -B {path} --imp {imp}")
+            for name, path in [
+                ("imp-generate", "rules/imp/testdata/generate_consumer_check.py"),
+                ("js", "rules/js/testdata/consumer_check.py"),
+                ("js-biome", "rules/js/biome/testdata/consumer_check.py"),
+                ("oci", "rules/oci/testdata/consumer_check.py"),
+                ("odin", "rules/odin/testdata/consumer_check.py"),
+                ("odin-vscode", "rules/odin/vscode/testdata/consumer_check.py"),
+                ("python", "rules/python/testdata/consumer_check.py"),
+                ("python-ruff", "rules/python/ruff/testdata/consumer_check.py"),
+                ("treesitter", "rules/treesitter/testdata/consumer_check.py"),
+                ("zola", "rules/zola/testdata/consumer_check.py"),
+            ]
+        ),
+        ("package-smoke", f"{script}ci/smoke_package.sh stage"),
+    ]
 
 
 # Checks that fail on native macOS, with the task that owns each defect. The
@@ -349,96 +360,121 @@ MACOS_EXCLUDED = {
     ),
 }
 
+# Checks that fail on native Windows, with the task that owns each defect.
+# The job does not run them. Remove an entry when its task is done.
+WINDOWS_EXCLUDED = {}
+
+MACOS = {
+    "name": "macOS",
+    "job": "macos",
+    "imp": MACOS_IMP,
+    "checks": platform_checks(MACOS_IMP),
+    "excluded": MACOS_EXCLUDED,
+    "cache_root": MACOS_CACHE_ROOT,
+    "artifact": "macos-evidence",
+}
+
+WINDOWS = {
+    "name": "Windows",
+    "job": "windows",
+    "imp": WINDOWS_IMP,
+    "checks": platform_checks(WINDOWS_IMP, script="sh "),
+    "excluded": WINDOWS_EXCLUDED,
+    "cache_root": WINDOWS_CACHE_ROOT,
+    "artifact": "windows-evidence",
+}
+
 
 # Each check runs even when an earlier check fails, so that the evidence has a
 # result for every check. The gate step then fails the job. The checks do not
 # run when the build of imp fails.
-MACOS_CHECK_IF = "${{ !cancelled() && steps.build-imp.outcome != 'failure' }}"
+PLATFORM_CHECK_IF = "${{ !cancelled() && steps.build-imp.outcome != 'failure' }}"
 
 
-def macos_check_step(name, command):
+def platform_check_step(name, command):
     return {
         "name": name,
-        "if": MACOS_CHECK_IF,
+        "if": PLATFORM_CHECK_IF,
         "run": f"python3 ci/run_check.py {name} -- {command}",
     }
 
 
-def macos_exclusion_step():
-    return {
-        "name": "Record excluded checks",
-        "run": "\n".join(
-            f"python3 ci/run_check.py --exclude {name} {task}"
-            for name, task in MACOS_EXCLUDED.items()
-        ),
-    }
-
-
-def macos_check_steps():
-    return [
-        macos_check_step(name, command)
-        for name, command in MACOS_CHECKS
-        if name not in MACOS_EXCLUDED
-    ]
-
-
-def macos_package_smoke_steps():
-    if "package-smoke" in MACOS_EXCLUDED:
+def platform_exclusion_steps(platform):
+    if not platform["excluded"]:
         return []
     return [
         {
-            "name": "Stage release tree",
-            "if": MACOS_CHECK_IF,
-            "run": (
-                "mkdir -p stage/bin stage/share/imp\n"
-                f"cp {MACOS_IMP} stage/bin/imp\n"
-                "cp -r rules stage/share/imp/rules"
+            "name": "Record excluded checks",
+            "run": "\n".join(
+                f"python3 ci/run_check.py --exclude {name} {task}"
+                for name, task in platform["excluded"].items()
             ),
-        },
-        macos_check_step("package-smoke", "ci/smoke_package.sh stage"),
+        }
     ]
 
 
-MACOS_STEPS = [
-    {"uses": "actions/checkout@v4"},
-    {
-        "name": "Cache imp binary",
-        "id": "imp-binary",
-        "uses": "actions/cache@v4",
-        "with": {
-            "path": MACOS_IMP,
-            "key": f"imp-binary-v1-${{{{ runner.os }}}}-{IMP_BINARY_HASH}",
+def platform_check_steps(platform):
+    steps = []
+    for name, command in platform["checks"]:
+        if name in platform["excluded"]:
+            continue
+        if name == "package-smoke":
+            steps.append(
+                {
+                    "name": "Stage release tree",
+                    "if": PLATFORM_CHECK_IF,
+                    "run": (
+                        "mkdir -p stage/bin stage/share/imp\n"
+                        f"cp {platform['imp']} stage/bin/{platform['imp'].rsplit('/', 1)[1]}\n"
+                        "cp -r rules stage/share/imp/rules"
+                    ),
+                }
+            )
+        steps.append(platform_check_step(name, command))
+    return steps
+
+
+def platform_steps(platform):
+    return [
+        {"uses": "actions/checkout@v4"},
+        {
+            "name": "Cache imp binary",
+            "id": "imp-binary",
+            "uses": "actions/cache@v4",
+            "with": {
+                "path": platform["imp"],
+                "key": f"imp-binary-v1-${{{{ runner.os }}}}-{IMP_BINARY_HASH}",
+            },
         },
-    },
-    {"uses": f"dtolnay/rust-toolchain@{RUST_TOOLCHAIN}"},
-    {
-        "name": "Build imp",
-        "id": "build-imp",
-        "if": IMP_BINARY_CACHE_MISS,
-        "run": "cargo build --release --locked --manifest-path crates/imp/Cargo.toml",
-    },
-    cache_toolchains_step("macos", MACOS_CACHE_ROOT),
-    cache_imp_step("macos", MACOS_CACHE_ROOT),
-    macos_exclusion_step(),
-    *macos_check_steps(),
-    *macos_package_smoke_steps(),
-    {
-        "name": "Gate on check results",
-        "if": MACOS_CHECK_IF,
-        "run": "python3 ci/run_check.py --gate",
-    },
-    {
-        "name": "Upload macOS evidence",
-        "if": "always()",
-        "uses": "actions/upload-artifact@v4",
-        "with": {
-            "name": MACOS_EVIDENCE_ARTIFACT,
-            "path": "ci-evidence",
-            "if-no-files-found": "error",
-            "retention-days": 30,
+        {"uses": f"dtolnay/rust-toolchain@{RUST_TOOLCHAIN}"},
+        {
+            "name": "Build imp",
+            "id": "build-imp",
+            "if": IMP_BINARY_CACHE_MISS,
+            "run": "cargo build --release --locked --manifest-path crates/imp/Cargo.toml",
         },
-    },
-]
+        cache_toolchains_step(platform["job"], platform["cache_root"]),
+        cache_imp_step(platform["job"], platform["cache_root"]),
+        *platform_exclusion_steps(platform),
+        *platform_check_steps(platform),
+        {
+            "name": "Gate on check results",
+            "if": PLATFORM_CHECK_IF,
+            "run": "python3 ci/run_check.py --gate",
+        },
+        {
+            "name": f"Upload {platform['name']} evidence",
+            "if": "always()",
+            "uses": "actions/upload-artifact@v4",
+            "with": {
+                "name": platform["artifact"],
+                "path": "ci-evidence",
+                "if-no-files-found": "error",
+                "retention-days": 30,
+            },
+        },
+    ]
+
 
 JOBS = [
     {"id": "build", "runs_on": "ubuntu-latest", "steps": BUILD_STEPS},
@@ -478,7 +514,18 @@ JOBS = [
         "id": "macos",
         "runs_on": "macos-latest",
         "timeout_minutes": 120,
-        "steps": MACOS_STEPS,
+        "steps": platform_steps(MACOS),
+    },
+    {
+        # Native Windows evidence. The job builds its own binary. Its run
+        # steps use Git Bash, so that the check commands are the same as on
+        # macOS, and `sh` and `cp` are the Git for Windows tools that the
+        # rules resolve as native tools.
+        "id": "windows",
+        "runs_on": "windows-latest",
+        "timeout_minutes": 120,
+        "defaults": {"run": {"shell": "bash"}},
+        "steps": platform_steps(WINDOWS),
     },
     {
         "id": "package",
@@ -790,6 +837,11 @@ def render_job(job):
         lines.append("    concurrency:")
         for k, v in job["concurrency"].items():
             lines.append(f"      {k}: {render_value(v)}")
+    if "defaults" in job:
+        lines.append("    defaults:")
+        lines.append("      run:")
+        for k, v in job["defaults"]["run"].items():
+            lines.append(f"        {k}: {v}")
     if "env" in job:
         lines.append("    env:")
         for k, v in job["env"].items():
@@ -815,7 +867,10 @@ def render_workflow():
         "",
         "on:",
         "  push:",
-        "    branches: [main]",
+        # Temporary: pushes to the windows-ci branch start the workflow, so
+        # the Windows job can run before the branch merges. Remove the branch
+        # before the merge.
+        "    branches: [main, windows-ci]",
         "  pull_request:",
         "",
         "permissions:",

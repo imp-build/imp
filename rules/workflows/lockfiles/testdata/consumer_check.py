@@ -1,8 +1,10 @@
 """Check Luau lockfile generation with the host download and hash tools.
 
-The default check locks a local artifact through a selectorless goal. With
---real-lockfile, the check also regenerates the shipped luau-analyze lockfile
-from its real downloads and compares the bytes.
+The default check locks a local artifact through a selectorless goal. A
+second local check writes a lockfile that is larger than the Windows
+command-line limit (32767 characters) and the Linux argument limit (128 KiB).
+With --real-lockfile, the check also regenerates the shipped luau-analyze
+lockfile from its real downloads and compares the bytes.
 """
 
 import argparse
@@ -33,7 +35,25 @@ def assert_workspace_files(root, expected):
     assert found == sorted(expected), found
 
 
-def check_local_lockfile(binary, env):
+# The Windows command-line limit, in characters, and the Linux limit of one
+# argument (MAX_ARG_STRLEN), in bytes.
+WINDOWS_COMMAND_LINE_LIMIT = 32767
+LINUX_ARGUMENT_LIMIT = 128 * 1024
+
+# The large lockfile has LARGE_VERSIONS versions. Each URL has a query of
+# LARGE_URL_PADDING characters, which the local server ignores. Long URLs make
+# a large lockfile from few download actions, and each URL stays shorter than
+# the command-line limit.
+LARGE_VERSIONS = 40
+LARGE_URL_PADDING = 4000
+
+
+def check_local_lockfile(binary, env, versions=("2.0.0",), url_padding=0):
+    """Lock `versions` of a local artifact, and check the bytes of the file.
+
+    Each version has the URL of the artifact with a query of `url_padding`
+    characters. The check returns the size of the lockfile in bytes.
+    """
     with tempfile.TemporaryDirectory(prefix="imp-lockfiles-consumer-") as directory:
         root = Path(directory)
         artifact = b"local lockfile consumer artifact\n"
@@ -46,11 +66,13 @@ def check_local_lockfile(binary, env):
         thread.start()
         try:
             url = f"http://127.0.0.1:{server.server_port}/artifact"
+            if url_padding:
+                url += "?pad=" + "x" * url_padding
             (root / "imp.workspace.luau").write_text(
                 """local core = require("@imp/core")
 local lockfiles = require("@imp/rules/workflows/lockfiles")
 local spec = {
-    name = "local", versions = { "2.0.0" },
+    name = "local", versions = VERSIONS,
     lockfile = "@workspace/local.lock",
     platforms = { { os = "linux", arch = "x86_64" } },
     download_url = function() return URL end,
@@ -68,7 +90,10 @@ core.goal("local-lockfiles", lockfiles.graph_gen_lockfiles_goal, {
     end,
 })
 return {}
-""".replace("URL", json.dumps(url))
+""".replace("URL", json.dumps(url)).replace(
+                    "VERSIONS",
+                    "{ " + ", ".join(json.dumps(version) for version in versions) + " }",
+                )
             )
             destination = root / "local.lock"
             destination.write_text('{"tool":"local","versions":{"stale":{}}}\n')
@@ -95,7 +120,13 @@ return {}
                 "size": len(artifact),
                 "sha256": hashlib.sha256(artifact).hexdigest(),
             }
-            expected = {"tool": "local", "versions": {"2.0.0": {"linux/x86_64": entry}}}
+            # The lockfile has its versions in sorted order.
+            expected = {
+                "tool": "local",
+                "versions": {
+                    version: {"linux/x86_64": entry} for version in sorted(versions)
+                },
+            }
             assert before == (json.dumps(expected, indent=2) + "\n").encode(), before
             assert_workspace_files(root, workspace_files)
             run(True)
@@ -105,7 +136,8 @@ return {}
             # A failed goal does not publish, so the workspace file stays.
             assert destination.read_bytes() == before
             assert_workspace_files(root, workspace_files[:2])
-            print("Lockfile consumer check passed")
+            print(f"Lockfile consumer check passed: {len(before)} bytes")
+            return len(before)
         finally:
             server.shutdown()
             server.server_close()
@@ -146,6 +178,13 @@ def main():
     binary = args.imp.resolve()
     env = os.environ.copy()
     check_local_lockfile(binary, env)
+    size = check_local_lockfile(
+        binary,
+        env,
+        versions=[f"1.0.{index:02}" for index in range(LARGE_VERSIONS)],
+        url_padding=LARGE_URL_PADDING,
+    )
+    assert size > max(WINDOWS_COMMAND_LINE_LIMIT, LINUX_ARGUMENT_LIMIT), size
     if args.real_lockfile:
         check_real_lockfile(binary, env)
 
