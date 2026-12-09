@@ -277,7 +277,6 @@ PACKAGE_SMOKE_STEPS = [
 ]
 
 MACOS_IMP = "target/release/imp"
-BSD_TAR_TASK = "imp:2026-10-28-build-oci-layers-with-bsd-tar"
 C_RULES_ON_MACOS_TASK = "imp:2026-10-29-provide-c-rules-provider-on-macos"
 MACOS_EVIDENCE_ARTIFACT = "macos-evidence"
 
@@ -348,8 +347,6 @@ MACOS_EXCLUDED = {
         ],
         C_RULES_ON_MACOS_TASK,
     ),
-    # The layer archive uses GNU tar options.
-    "consumer-oci": BSD_TAR_TASK,
 }
 
 

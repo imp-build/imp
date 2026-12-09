@@ -4,11 +4,18 @@ local build = require("@imp/rules/workflows/build")
 local package = require("@imp/rules/workflows/package")
 local publish = require("@imp/rules/workflows/publish")
 local crane = require("@imp/rules/oci/toolchain")
+local lockfile = require("@imp/rules/imp/lockfile")
+local uv = require("@imp/rules/python/uv_toolchain")
 local output = core.output
+
+-- The archive writer runs on this CPython, so a change to the workspace
+-- Python runtime does not change layer or image digests.
+local PYTHON_VERSION = "3.13.0"
 
 local COMPOSE = [==[
 set -eu
 umask 022
+sha256() { if [ "$OCI_SHA_TOOL" = shasum ]; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
 out=$1; base=$2; entrypoint=$3; cmd=$4; envList=$5; labels=$6; user=$7; workdir=$8
 shift 8
 mkdir -p "$out/blobs/sha256"
@@ -27,18 +34,18 @@ else
   layers_json='[]'
 fi
 for tarball in "$@"; do
-  digest=$(sha256sum "$tarball"); digest=${digest%% *}
+  digest=$(sha256 "$tarball"); digest=${digest%% *}
   size=$(wc -c < "$tarball")
   cp "$tarball" "$out/blobs/sha256/$digest"
   config_json=$(printf "%s" "$config_json" | jq -c --arg d "sha256:$digest" ' .rootfs.diff_ids += [$d] | .history += [{"created":"1970-01-01T00:00:00Z","created_by":"imp oci-build"}] ')
   layers_json=$(printf "%s" "$layers_json" | jq -c --arg d "sha256:$digest" --argjson size "$size" '. + [{mediaType:"application/vnd.oci.image.layer.v1.tar",digest:$d,size:$size}]')
 done
 config_json=$(printf "%s" "$config_json" | jq -S -c --argjson entrypoint "$entrypoint" --argjson cmd "$cmd" --argjson envList "$envList" --argjson labels "$labels" --arg user "$user" --arg workdir "$workdir" ' (if ($entrypoint | length) > 0 then .config.Entrypoint = $entrypoint else . end) | (if ($cmd | length) > 0 then .config.Cmd = $cmd else . end) | (if ($envList | length) > 0 then .config.Env = $envList else . end) | (if ($labels | length) > 0 then .config.Labels = ((.config.Labels // {}) * $labels) else . end) | (if $user != "" then .config.User = $user else . end) | (if $workdir != "" then .config.WorkingDir = $workdir else . end) ')
-config_digest=$(printf "%s" "$config_json" | sha256sum); config_digest=${config_digest%% *}
+config_digest=$(printf "%s" "$config_json" | sha256); config_digest=${config_digest%% *}
 printf "%s" "$config_json" > "$out/blobs/sha256/$config_digest"
 config_size=$(wc -c < "$out/blobs/sha256/$config_digest")
 manifest_json=$(jq -n -S -c --arg cd "sha256:$config_digest" --argjson cs "$config_size" --argjson layers "$layers_json" '{schemaVersion:2,mediaType:"application/vnd.oci.image.manifest.v1+json",config:{mediaType:"application/vnd.oci.image.config.v1+json",digest:$cd,size:$cs},layers:$layers}')
-manifest_digest=$(printf "%s" "$manifest_json" | sha256sum); manifest_digest=${manifest_digest%% *}
+manifest_digest=$(printf "%s" "$manifest_json" | sha256); manifest_digest=${manifest_digest%% *}
 printf "%s" "$manifest_json" > "$out/blobs/sha256/$manifest_digest"
 manifest_size=$(wc -c < "$out/blobs/sha256/$manifest_digest")
 index_json=$(jq -n -S -c --arg md "sha256:$manifest_digest" --argjson ms "$manifest_size" '{schemaVersion:2,mediaType:"application/vnd.oci.image.index.v1+json",manifests:[{mediaType:"application/vnd.oci.image.manifest.v1+json",digest:$md,size:$ms,platform:{architecture:"amd64",os:"linux"}}]}')
@@ -186,22 +193,53 @@ local function tools(inputs, names)
 	return inputs
 end
 
+-- Add the inputs that oci_tar needs: uv, its cache, and the script.
+local function tar_inputs(inputs)
+	local toolchain = uv.graph_toolchain()
+	inputs.uv = toolchain.tool
+	inputs.uv_cache = toolchain.cache_tool
+	inputs.oci_tar = core.builtin_files({ root = "oci", include = { "oci_tar.py" } })
+	return inputs
+end
+
+-- The script is staged in its own directory. Python puts that directory first
+-- on sys.path, so a layer source cannot shadow a standard library module.
+local TAR_DIR = ".imp-oci-tar"
+
+-- Return an action that runs oci_tar.py with args. The task must have the
+-- tar_inputs inputs, and the action must stage tar_script(inputs).
+local function tar_action(exec, inputs, args)
+	local argv = {
+		uv.uv_bin(exec, inputs.uv),
+		"run",
+		"--no-config",
+		"--no-project",
+		"--no-progress",
+		"--managed-python",
+		"--python",
+		PYTHON_VERSION,
+		"--",
+		`{TAR_DIR}/oci_tar.py`,
+	}
+	table.move(args, 1, #args, #argv + 1, argv)
+	return { argv = argv, env = uv.cache_env(exec, inputs.uv_cache) }
+end
+
+local function tar_script(inputs)
+	return { source = inputs.oci_tar, from = "oci", to = TAR_DIR }
+end
+
 local function package_layout(layout)
 	return core.task({
 		display = "package OCI archive",
-		inputs = tools({ layout = layout }, { "sh", "mkdir", "tar" }),
+		inputs = tar_inputs({ layout = layout }),
 		outputs = { archive = output.artifact() },
 		run = function(exec, inputs)
+			local action = tar_action(exec, inputs, { "archive", "package/image.tar", exec.path(inputs.layout) })
 			local result = exec.action({
-				argv = {
-					"sh",
-					"-c",
-					'set -eu; umask 022; mkdir -p "$1"; tar --sort=name --mtime="@0" --owner=0 --group=0 --numeric-owner -C "$2" -cf "$1/image.tar" .',
-					"oci-package",
-					"package",
-					exec.path(inputs.layout),
-				},
-				inputs = { inputs.layout },
+				argv = action.argv,
+				env = action.env,
+				inputs = { inputs.layout, tar_script(inputs) },
 				outputs = { archive = output.directory("package") },
 				display = "package OCI archive",
 			})
@@ -266,21 +304,6 @@ local function oci_pull(options)
 	return image_result(layout, digest)
 end
 
-local LAYER = [==[
-set -eu
-umask 022
-root=$1; stage=$2; out=$3; dest=$4; mode=$5; uid=$6; gid=$7; shift 7
-prefix=""; if [ "$root" != "." ]; then prefix="$root/"; fi
-mkdir -p "$stage/$dest"
-for f in "$@"; do
-  rel="${f#"$prefix"}"; target="$stage/$dest/$rel"
-  parent=$(dirname "$target"); mkdir -p "$parent"
-  cp -- "$f" "$target"
-  if [ -n "$mode" ]; then chmod "$mode" "$target"; fi
-done
-tar --sort=name --mtime="@0" --owner="$uid" --group="$gid" --numeric-owner -C "$stage" -cf "$out" .
-]==]
-
 local function layer_tarball(root, layer, index)
 	local destination = destination_path(layer.path)
 	if #list(layer.srcs, "OCI layer srcs") == 0 then
@@ -288,7 +311,7 @@ local function layer_tarball(root, layer, index)
 	end
 	local sources = core.files({ root = root, include = layer.srcs, exclude = layer.exclude or {} })
 	return core.task({
-		inputs = tools({ sources = sources }, { "sh", "mkdir", "dirname", "cp", "tar", "chmod" }),
+		inputs = tar_inputs({ sources = sources }),
 		outputs = { tarball = output.artifact() },
 		run = function(exec, inputs)
 			local paths = exec.paths(inputs.sources)
@@ -296,25 +319,21 @@ local function layer_tarball(root, layer, index)
 				error(`oci_build layer {index}: no files matched 'srcs'`, 0)
 			end
 			table.sort(paths)
-			local argv = {
-				"sh",
-				"-c",
-				LAYER,
-				"oci-layer-tar",
-				root,
-				`layer-stage-{index}`,
+			local args = {
+				"layer",
 				`layer-{index}.tar`,
+				root,
 				destination,
 				if layer.mode ~= nil then tostring(layer.mode) else "",
 				tostring(layer.uid or 0),
 				tostring(layer.gid or 0),
 			}
-			for _, path in ipairs(paths) do
-				table.insert(argv, path)
-			end
+			table.move(paths, 1, #paths, #args + 1, args)
+			local action = tar_action(exec, inputs, args)
 			local result = exec.action({
-				argv = argv,
-				inputs = { inputs.sources },
+				argv = action.argv,
+				env = action.env,
+				inputs = { inputs.sources, tar_script(inputs) },
 				outputs = { tarball = output.file(`layer-{index}.tar`) },
 				display = `stage OCI layer {index} ({layer.path})`,
 			})
@@ -346,7 +365,9 @@ local function oci_build(options)
 	local user, workdir =
 		string_value(if options.user == nil then "" else options.user, "OCI user"),
 		string_value(if options.workdir == nil then "" else options.workdir, "OCI workdir")
-	local inputs = tools({}, { "sh", "jq", "sha256sum", "cp", "mkdir", "wc", "cat" })
+	-- macOS has shasum, not sha256sum.
+	local sha_tool = lockfile.sha_tool_name(core.platform_info())
+	local inputs = tools({}, { "sh", "jq", sha_tool, "cp", "mkdir", "wc", "cat" })
 	if base then
 		inputs.base = base.layout
 	end
@@ -389,6 +410,7 @@ local function oci_build(options)
 			end
 			local result = exec.action({
 				argv = argv,
+				env = { OCI_SHA_TOOL = sha_tool },
 				inputs = artifacts,
 				outputs = { layout = output.directory(image_path) },
 				display = "compose OCI image",

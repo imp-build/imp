@@ -9,6 +9,16 @@ import subprocess
 import tarfile
 import tempfile
 
+# Layer and manifest digests of //images:derived. Each layer sets an explicit
+# mode, so the bytes do not depend on the host. A different digest on another
+# platform shows that the archive writer or the composition is not portable.
+LAYER_DIGESTS = [
+    "sha256:3fefa7c2a27915e124defbec5c342ffd3b96a6bc885c5f6fe3ed8e2fb9542985",
+    "sha256:5db6b23ec96a9a51302ef4e1762cf19cbfd499e4f9b3ead8d7cddc1d642f8c51",
+    "sha256:44b0e19c35726417eca5a238e6b445e6ea87e460c3f921c1375529090e0c9fc7",
+]
+MANIFEST_DIGEST = "sha256:c1d42bcb4a20bc18b34380763967bc4e21ce3c042db192520b3923bdc526ec88"
+
 WORKSPACE = '''require("@imp/rules/workflows/build")
 require("@imp/rules/workflows/package")
 return {}
@@ -52,7 +62,7 @@ def inspect_archive(path, expected_layers, extra=b"extra\n"):
     archive_bytes = path.read_bytes()
     with tarfile.open(fileobj=io.BytesIO(archive_bytes)) as archive:
         files = {
-            member.name.removeprefix("./"): archive.extractfile(member).read()
+            member.name: archive.extractfile(member).read()
             for member in archive.getmembers() if member.isfile()
         }
         assert all(member.mtime == 0 and member.uid == 0 and member.gid == 0 for member in archive.getmembers())
@@ -82,7 +92,7 @@ def inspect_archive(path, expected_layers, extra=b"extra\n"):
     for layer in manifest["layers"]:
         with tarfile.open(fileobj=io.BytesIO(blob(layer))) as tar:
             assert all(member.mtime == 0 for member in tar.getmembers())
-            contents.append({member.name.removeprefix("./"): (tar.extractfile(member).read(), member.mode, member.uid, member.gid)
+            contents.append({member.name: (tar.extractfile(member).read(), member.mode, member.uid, member.gid)
                              for member in tar.getmembers() if member.isfile()})
     assert contents[0] == {"usr/local/bin/bin/server": (b"server\n", 0o755, 123, 456)}
     assert contents[1] == {"etc/config/settings": (b"setting=true\n", 0o640, 0, 0)}
@@ -96,7 +106,7 @@ def inspect_archive(path, expected_layers, extra=b"extra\n"):
     if expected_layers == 3:
         assert contents[2] == {"opt/extra/value": (extra, 0o644, 0, 0)}
         assert metadata["Labels"]["added"] == "yes"
-    return descriptor["digest"], archive_bytes
+    return descriptor["digest"], archive_bytes, [layer["digest"] for layer in manifest["layers"]]
 
 
 def main():
@@ -131,6 +141,8 @@ def main():
             run("package", "//images:base", "//images:derived")
             base = inspect_archive(root / "dist/images/base/image.tar", 2)
             derived = inspect_archive(root / "dist/images/derived/image.tar", 3)
+            assert derived[2] == LAYER_DIGESTS, derived[2]
+            assert derived[0] == MANIFEST_DIGEST, derived[0]
             snapshots.append((base, derived))
             # A leading dash in a root-relative source is a filename, not an option.
             (root / "-hello.txt").write_text("leading dash\n")
@@ -142,11 +154,11 @@ return { dash = oci.oci_build({
 ''')
             run("package", "//:dash")
             with tarfile.open(root / "dist/dash/image.tar") as archive:
-                index = json.load(archive.extractfile("./index.json"))
-                manifest = json.load(archive.extractfile("./blobs/sha256/" + index["manifests"][0]["digest"].removeprefix("sha256:")))
-                layer = archive.extractfile("./blobs/sha256/" + manifest["layers"][0]["digest"].removeprefix("sha256:")).read()
+                index = json.load(archive.extractfile("index.json"))
+                manifest = json.load(archive.extractfile("blobs/sha256/" + index["manifests"][0]["digest"].removeprefix("sha256:")))
+                layer = archive.extractfile("blobs/sha256/" + manifest["layers"][0]["digest"].removeprefix("sha256:")).read()
             with tarfile.open(fileobj=io.BytesIO(layer)) as archive:
-                assert archive.extractfile("./app/-hello.txt").read() == b"leading dash\n"
+                assert archive.extractfile("app/-hello.txt").read() == b"leading dash\n"
             # An edit must invalidate the image without relying on a warm cache.
             (root / "images/data[1]/extra/value").write_text("changed\n")
             run("package", "//images:derived")
@@ -155,8 +167,7 @@ return { dash = oci.oci_build({
             # A failed staging command must fail the goal, before composition.
             (root / "images/BUILD.luau").write_text(BUILD.replace('mode = "0755"', 'mode = "not-a-mode"'))
             failed = run("build", "//images:base", failure=True)
-            assert "chmod" in failed.stdout + failed.stderr
-            assert not (root / "images/layer-stage-1").exists()
+            assert "invalid mode 'not-a-mode'" in failed.stdout + failed.stderr
     assert snapshots[0] == snapshots[1], "fresh builds produced different image digests or archives"
     print("Luau OCI consumer check passed: layouts, hashes, metadata, determinism, source edits, and failures")
 

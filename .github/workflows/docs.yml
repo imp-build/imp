@@ -204,7 +204,6 @@ jobs:
           python3 ci/run_check.py --exclude docs-test imp:2026-10-29-provide-c-rules-provider-on-macos
           python3 ci/run_check.py --exclude consumer-odin imp:2026-10-29-provide-c-rules-provider-on-macos
           python3 ci/run_check.py --exclude consumer-odin-vscode imp:2026-10-29-provide-c-rules-provider-on-macos
-          python3 ci/run_check.py --exclude consumer-oci imp:2026-10-28-build-oci-layers-with-bsd-tar
 
       - name: lockfiles
         if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
@@ -225,6 +224,10 @@ jobs:
       - name: consumer-js-biome
         if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
         run: python3 ci/run_check.py consumer-js-biome -- python3 -B rules/js/biome/testdata/consumer_check.py --imp target/release/imp
+
+      - name: consumer-oci
+        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
+        run: python3 ci/run_check.py consumer-oci -- python3 -B rules/oci/testdata/consumer_check.py --imp target/release/imp
 
       - name: consumer-python
         if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
