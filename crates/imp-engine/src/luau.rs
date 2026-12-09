@@ -76,6 +76,49 @@ impl ModuleLoader {
             graph.record_module_file(relative, canonical, scope.as_deref());
         }
     }
+
+    /// Run a resolved module once and return its value. The BUILD walk and
+    /// `require` both use this, so the module cache, the module stack, the
+    /// cycle check and the run semantics are the same for each caller. A
+    /// module must not run two times: a second run declares each target and
+    /// task a second time.
+    fn run(&self, lua: &Lua, path: &Path, canonical: &str) -> LuaResult<LuaValue> {
+        if let Some(value) = self.cache.borrow().get(canonical).cloned() {
+            return Ok(value);
+        }
+        if self.stack.borrow().iter().any(|entry| entry == canonical) {
+            let mut cycle = self.stack.borrow().clone();
+            cycle.push(canonical.to_owned());
+            let message = format!("cyclic Luau module import: {}", cycle.join(" -> "));
+            *self.failure.borrow_mut() = Some(message.clone());
+            return Err(LuaError::external(message));
+        }
+        let source = fs::read_to_string(path).map_err(LuaError::external)?;
+        self.stack.borrow_mut().push(canonical.to_owned());
+        // A module runs in its own thread. If the thread can resume after
+        // the first run, the module yielded at top level. A module must
+        // return its value without waiting, on each path.
+        let result = lua
+            .load(source)
+            .set_name(canonical)
+            .into_function()
+            .and_then(|chunk| lua.create_thread(chunk))
+            .and_then(|thread| {
+                let values = thread.resume::<LuaMultiValue>(())?;
+                if thread.status() == LuaThreadStatus::Resumable {
+                    return Err(LuaError::external(format!(
+                        "Luau module {canonical} yielded at top level; a module must return its value without waiting"
+                    )));
+                }
+                Ok(values)
+            });
+        self.stack.borrow_mut().pop();
+        let value = result?.front().cloned().unwrap_or(LuaValue::Nil);
+        self.cache
+            .borrow_mut()
+            .insert(canonical.to_owned(), value.clone());
+        Ok(value)
+    }
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -587,34 +630,27 @@ impl LuauWorkspace {
                 .workspace_modules
                 .insert(canonical.clone());
         }
-        // A BUILD module that another module already required must not run
-        // again: a second run declares each target and task a second time.
-        if let Some(value) = self.loader.cache.borrow().get(&canonical).cloned() {
-            return Ok(value);
-        }
-        let source = fs::read_to_string(&path)
-            .with_context(|| format!("read Luau module {}", path.display()))?;
-        self.loader.stack.borrow_mut().push(canonical.clone());
-        let result = self.runtime.run_custom(&canonical, &source).await;
-        self.loader.stack.borrow_mut().pop();
+        let lua = self.lua()?;
+        let result = self.loader.run(&lua, &path, &canonical);
+        // A module can start a coroutine that waits on the scheduler, for
+        // example with `coroutine.wrap`. Run the scheduler until that work
+        // is complete, so that the work does not run in a later script.
+        let pending = self
+            .runtime
+            .run_custom("@imp/module-pending", "")
+            .await
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?;
         if let Some(failure) = self.loader.failure.borrow_mut().take() {
             bail!("{failure}");
         }
-        let result =
+        let value =
             result.map_err(|error| anyhow::anyhow!("evaluate Luau module {canonical}: {error}"))?;
-        if !result.success() {
+        if !pending.success() {
             bail!(
-                "evaluate Luau module {canonical} failed with status {}",
-                result.status()
+                "evaluate Luau module {canonical}: a coroutine that the module started failed with status {}",
+                pending.status()
             );
         }
-        let value = result.values.front().cloned().unwrap_or(LuaValue::Nil);
-        // A later require of this module gets this value; it does not run
-        // the module again.
-        self.loader
-            .cache
-            .borrow_mut()
-            .insert(canonical, value.clone());
         Ok(value)
     }
 
@@ -2127,27 +2163,7 @@ fn install_require(
         let current = loader.stack.borrow().last().cloned();
         let (path, canonical) = resolve_address(&loader, &address, current.as_deref())?;
         loader.record_module(&path, &canonical, current.as_deref());
-        if let Some(value) = loader.cache.borrow().get(&canonical).cloned() {
-            return Ok(value);
-        }
-        if loader.stack.borrow().contains(&canonical) {
-            let mut cycle = loader.stack.borrow().clone();
-            cycle.push(canonical.clone());
-            let message = format!("cyclic Luau module import: {}", cycle.join(" -> "));
-            *loader.failure.borrow_mut() = Some(message.clone());
-            return Err(LuaError::external(message));
-        }
-        let source = fs::read_to_string(&path).map_err(LuaError::external)?;
-        loader.stack.borrow_mut().push(canonical.clone());
-        let values = lua
-            .load(source)
-            .set_name(canonical.clone())
-            .call::<LuaMultiValue>(());
-        loader.stack.borrow_mut().pop();
-        let values = values?;
-        let value = values.front().cloned().unwrap_or(LuaValue::Nil);
-        loader.cache.borrow_mut().insert(canonical, value.clone());
-        Ok(value)
+        loader.run(lua, &path, &canonical)
     })?;
     lua.globals().set("require", require)
 }
@@ -7882,6 +7898,94 @@ return {
             let result = existing_exact_files(root.path(), &[path.to_owned()]);
             assert!(result.is_err(), "{path}: {result:?}");
             assert!(result.unwrap_err().to_string().contains("files({ paths })"));
+        }
+    }
+
+    #[tokio::test]
+    async fn module_that_yields_at_top_level_fails_on_both_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let rules = rules_tempdir();
+        fs::write(
+            root.path().join("r.luau"),
+            "return require('@workspace/y')\n",
+        )
+        .unwrap();
+        // Each order: the walk evaluates `y`, another module requires `y`,
+        // and both of these in one runtime, in each sequence.
+        let orders: [&[&str]; 4] = [
+            &["@workspace/y"],
+            &["@workspace/r"],
+            &["@workspace/y", "@workspace/r"],
+            &["@workspace/r", "@workspace/y"],
+        ];
+        for yield_call in ["coroutine.yield()", "wait_once()"] {
+            fs::write(
+                root.path().join("y.luau"),
+                format!("{yield_call}\nreturn 7\n"),
+            )
+            .unwrap();
+            for order in orders {
+                let mut runtime = LuauWorkspace::new(root.path(), rules.path()).unwrap();
+                let lua = runtime.lua().unwrap();
+                let wait_once = lua
+                    .create_async_function(|_, ()| async {
+                        tokio::task::yield_now().await;
+                        Ok(())
+                    })
+                    .unwrap();
+                lua.globals().set("wait_once", wait_once).unwrap();
+                for address in order {
+                    let error = runtime.evaluate(address).await.unwrap_err().to_string();
+                    assert!(
+                        error.contains("Luau module @workspace/y yielded at top level"),
+                        "{yield_call} {order:?} {address}: {error}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn coroutine_that_a_module_starts_completes_during_evaluate() {
+        let root = tempfile::tempdir().unwrap();
+        let rules = rules_tempdir();
+        fs::write(
+            root.path().join("w.luau"),
+            "coroutine.wrap(function()\n    wait_once()\n    done()\nend)()\nreturn 7\n",
+        )
+        .unwrap();
+        fs::write(
+            root.path().join("r.luau"),
+            "return require('@workspace/w')\n",
+        )
+        .unwrap();
+        for address in ["@workspace/w", "@workspace/r"] {
+            let mut runtime = LuauWorkspace::new(root.path(), rules.path()).unwrap();
+            let lua = runtime.lua().unwrap();
+            let wait_once = lua
+                .create_async_function(|_, ()| async {
+                    tokio::task::yield_now().await;
+                    Ok(())
+                })
+                .unwrap();
+            lua.globals().set("wait_once", wait_once).unwrap();
+            let count = Rc::new(std::cell::Cell::new(0));
+            let counter = Rc::clone(&count);
+            let done = lua
+                .create_function(move |_, ()| {
+                    counter.set(counter.get() + 1);
+                    Ok(())
+                })
+                .unwrap();
+            lua.globals().set("done", done).unwrap();
+
+            let value = runtime.evaluate(address).await.unwrap();
+
+            assert!(
+                matches!(value, LuaValue::Integer(7)),
+                "{address}: {value:?}"
+            );
+            assert_eq!(count.get(), 1, "{address}");
         }
     }
 
