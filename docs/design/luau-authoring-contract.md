@@ -753,7 +753,7 @@ callbacks:
 
 | Function | Effect | JavaScript equivalent |
 | --- | --- | --- |
-| `core.read_file(address)` | Returns the text of a file, or `nil` when the file does not exist. The address must start with `@workspace/` or `@imp/rules/`. Another address fails with `core.read_file('x') requires an @imp/rules/ or @workspace/ address`. Imp removes `.` and `..` parts from the path. An absolute path, or a path that resolves outside its namespace root, fails. This includes a symbolic link to a file outside the root. There is no override: a workspace file does not replace an `@imp/rules/` file. | `readAddressedFile(address)` |
+| `core.read_file(address)` | Returns the text of a file, or `nil` when the file does not exist. The address must start with `@workspace/` or `@imp/rules/`. Another address fails with `core.read_file('x') requires an @imp/rules/ or @workspace/ address`. Imp removes `.` and `..` parts from the path. An absolute path, or a path that resolves outside its namespace root, fails. This includes a symbolic link to a file outside the root. Each part of the path must have the same bytes as the name on disk, as for module addresses. A different case or Unicode normalization returns `nil` on all platforms. There is no override: a workspace file does not replace an `@imp/rules/` file. | `readAddressedFile(address)` |
 | `core.digest_from_text(files)` | Stores a map of normalized relative file paths to UTF-8 text in CAS and returns a directory-tree digest. Rejects traversal, file/directory conflicts, and paths or directory prefixes that differ only in case. Writes no workspace files and starts no action. | None. |
 | `core.json_encode(value)` | Encodes a Luau value as pretty JSON with a final newline. Use `core.json_decode("[]")` for an empty array; an ordinary empty table encodes as an object. | `JSON.stringify(value, null, 2)` plus a newline. |
 | `core.json_decode(text)` | Decodes JSON text to a Luau value. Arrays become tables with indexes from 1, and JSON `null` becomes `nil`. Text that is not JSON fails with `core.json_decode: <reason>`. | `JSON.parse(text)` |
@@ -960,6 +960,13 @@ resolver removes that suffix before checking these source forms in order:
 
 The empty workspace path resolves to the root `BUILD.luau`. The `@imp/core`
 module is provided by the host and does not resolve to a file.
+
+Each part of the path must have the same bytes as the name on disk. A
+different case or a different Unicode normalization does not select the file.
+For example, `@workspace/Tools/build` does not select `tools/build.luau`, and
+an NFC name does not select an NFD name. The same rule applies on all
+platforms. Case-insensitive file systems (APFS, NTFS) can find these files.
+The resolver therefore compares each part with the directory entries.
 
 Relative `./` and `../` imports resolve from the importing source file. They
 retain its namespace: a relative import from `@workspace/app/main` stays under

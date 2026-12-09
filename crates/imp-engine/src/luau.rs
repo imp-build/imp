@@ -7566,16 +7566,29 @@ fn render_luau_value(value: &serde_json::Value, depth: usize) -> Result<String> 
     }
 }
 
-/// True when `path` is a file and its file name has the same case on disk.
-/// On a case-insensitive file system (macOS, Windows), `build.luau` also
-/// finds `BUILD.luau`. The resolver must not select that different module.
-fn is_exact_file(path: &Path) -> bool {
-    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+/// True when `root/relative` is a file and each part of `relative` has the
+/// same bytes as its name on disk. On a case-insensitive file system (APFS,
+/// NTFS), `build.luau` also finds `BUILD.luau` and `Tools/x` also finds
+/// `tools/x`. On APFS, an NFC name also finds the same NFD name. This check
+/// makes an address find the same file on all platforms. It does not check
+/// `root`, because the host supplies it.
+fn is_exact_file(root: &Path, relative: &Path) -> bool {
+    if !root.join(relative).is_file() {
         return false;
-    };
-    path.is_file()
-        && fs::read_dir(parent)
-            .is_ok_and(|entries| entries.flatten().any(|entry| entry.file_name() == name))
+    }
+    let mut dir = root.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return false;
+        };
+        let listed = fs::read_dir(&dir)
+            .is_ok_and(|entries| entries.flatten().any(|entry| entry.file_name() == name));
+        if !listed {
+            return false;
+        }
+        dir.push(name);
+    }
+    true
 }
 
 fn resolve_address(
@@ -7630,20 +7643,18 @@ fn resolve_address(
         relative_path
     };
     let candidates = if relative_path.as_os_str().is_empty() {
-        vec![root.join("BUILD.luau")]
+        vec![PathBuf::from("BUILD.luau")]
     } else {
         vec![
             PathBuf::from(format!("{}.luau", relative_path.to_string_lossy())),
             relative_path.join("index.luau"),
             relative_path.join("BUILD.luau"),
         ]
-        .into_iter()
-        .map(|candidate| root.join(candidate))
-        .collect()
     };
     let candidate = candidates
         .into_iter()
-        .find(|candidate| is_exact_file(candidate))
+        .find(|candidate| is_exact_file(root, candidate))
+        .map(|candidate| root.join(candidate))
         .ok_or_else(|| {
             LuaError::external(format!(
                 "module '{requested}' was not found under {}",
@@ -7683,10 +7694,10 @@ fn read_addressed_file(loader: &ModuleLoader, address: &str) -> LuaResult<Option
     };
     let relative = normalize_relative(Path::new(""), path)
         .map_err(|error| LuaError::external(format!("core.read_file('{address}'): {error}")))?;
-    let candidate = root.join(relative);
-    if !candidate.is_file() {
+    if !is_exact_file(root, Path::new(&relative)) {
         return Ok(None);
     }
+    let candidate = root.join(relative);
     let resolved = dunce::canonicalize(&candidate).map_err(LuaError::external)?;
     let canonical_root = dunce::canonicalize(root).map_err(LuaError::external)?;
     if !resolved.starts_with(&canonical_root) {
@@ -14126,6 +14137,33 @@ return {}
     }
 
     #[tokio::test]
+    async fn read_file_requires_exact_case_of_every_path_part() {
+        // On a case-insensitive file system (APFS, NTFS), `tools/pins.json`
+        // also finds `tools/Pins.json`. On APFS, an NFC name also finds the
+        // NFD name. `core.read_file` must give `nil` on all platforms.
+        let workspace_root = tempfile::tempdir().unwrap();
+        let rules_root = rules_tempdir();
+        fs::create_dir_all(workspace_root.path().join("tools")).unwrap();
+        fs::write(workspace_root.path().join("tools/Pins.json"), "pins\n").unwrap();
+        fs::write(workspace_root.path().join("cafe\u{301}.txt"), "nfd\n").unwrap();
+        fs::write(
+            workspace_root.path().join("probe.luau"),
+            "
+local core = require(\"@imp/core\")
+assert(core.read_file(\"@workspace/tools/Pins.json\") == \"pins\\n\")
+assert(core.read_file(\"@workspace/tools/pins.json\") == nil)
+assert(core.read_file(\"@workspace/Tools/Pins.json\") == nil)
+assert(core.read_file(\"@workspace/cafe\u{301}.txt\") == \"nfd\\n\")
+assert(core.read_file(\"@workspace/caf\u{e9}.txt\") == nil)
+return {}
+",
+        )
+        .unwrap();
+        let mut runtime = LuauWorkspace::new(workspace_root.path(), rules_root.path()).unwrap();
+        runtime.evaluate("@workspace/probe").await.unwrap();
+    }
+
+    #[tokio::test]
     async fn selectorless_goal_roots_resolve_before_publication() {
         let workspace = tempfile::tempdir().unwrap();
         let rules = rules_tempdir();
@@ -14624,6 +14662,9 @@ return { default = probe("default", nil, 1), narrow = probe("narrow", 2, 2), wid
             build_path.ends_with("workflows/BUILD.luau"),
             "{build_path:?}"
         );
+        // A directory part must also have the same case as on disk.
+        let error = resolve_address(&loader, "@imp/rules/Workflows/build", None).unwrap_err();
+        assert!(error.to_string().contains("was not found"), "{error}");
     }
 
     #[test]
