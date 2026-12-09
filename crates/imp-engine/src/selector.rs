@@ -786,8 +786,7 @@ mod tests {
         let alias = root.join("alias");
         std::os::unix::fs::symlink(&workspace, &alias).unwrap();
 
-        let context =
-            SelectorContext::for_invocation(&workspace, &alias.join("foo/bar")).unwrap();
+        let context = SelectorContext::for_invocation(&workspace, &alias.join("foo/bar")).unwrap();
 
         assert_eq!(context.package, "foo/bar");
     }
