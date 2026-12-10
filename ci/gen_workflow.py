@@ -894,10 +894,7 @@ def render_workflow():
         "",
         "on:",
         "  push:",
-        # Temporary: pushes to the windows-ci branch start the workflow, so
-        # the Windows job can run before the branch merges. Remove the branch
-        # before the merge.
-        "    branches: [main, windows-ci]",
+        "    branches: [main]",
         "  pull_request:",
         "",
         "permissions:",
