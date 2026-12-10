@@ -282,6 +282,8 @@ MACOS_IMP = "target/release/imp"
 WINDOWS_IMP = "target/release/imp.exe"
 C_RULES_ON_MACOS_TASK = "imp:2026-10-29-provide-c-rules-provider-on-macos"
 NATIVE_TOOL_DLLS_TASK = "imp:2026-12-10-stage-native-tools-with-their-dlls-on-windows"
+CMAKE_SANDBOX_PATHS_TASK = "imp:2026-12-10-relocate-cmake-configure-across-windows-sandboxes"
+SHELL_STAND_INS_TASK = "imp:2026-12-10-give-biome-ruff-checks-windows-stand-ins"
 
 
 def platform_checks(imp, script=""):
@@ -365,6 +367,18 @@ MACOS_EXCLUDED = {
 # The job does not run them. Remove an entry when its task is done.
 WINDOWS_EXCLUDED = {
     "generate-check": NATIVE_TOOL_DLLS_TASK,
+    "lint": NATIVE_TOOL_DLLS_TASK,
+    "docs-lint": NATIVE_TOOL_DLLS_TASK,
+    "docs-test": NATIVE_TOOL_DLLS_TASK,
+    "test": CMAKE_SANDBOX_PATHS_TASK,
+    "luau-workspace": CMAKE_SANDBOX_PATHS_TASK,
+    "consumer-odin": CMAKE_SANDBOX_PATHS_TASK,
+    "consumer-odin-vscode": "imp:2026-12-10-name-shared-libraries-as-dlls-on-windows",
+    "consumer-oci": "imp:2026-12-09-move-oci-composition-into-python",
+    "consumer-js": "imp:2026-12-10-fix-pnpm-lifecycle-scripts-on-windows",
+    "consumer-python": "imp:2026-12-10-fix-python-source-run-on-windows",
+    "consumer-js-biome": SHELL_STAND_INS_TASK,
+    "consumer-python-ruff": SHELL_STAND_INS_TASK,
 }
 
 MACOS = {

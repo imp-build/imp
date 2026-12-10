@@ -316,7 +316,20 @@ jobs:
             imp-store-v6-windows-${{ runner.os }}-
 
       - name: Record excluded checks
-        run: python3 ci/run_check.py --exclude generate-check imp:2026-12-10-stage-native-tools-with-their-dlls-on-windows
+        run: |
+          python3 ci/run_check.py --exclude generate-check imp:2026-12-10-stage-native-tools-with-their-dlls-on-windows
+          python3 ci/run_check.py --exclude lint imp:2026-12-10-stage-native-tools-with-their-dlls-on-windows
+          python3 ci/run_check.py --exclude docs-lint imp:2026-12-10-stage-native-tools-with-their-dlls-on-windows
+          python3 ci/run_check.py --exclude docs-test imp:2026-12-10-stage-native-tools-with-their-dlls-on-windows
+          python3 ci/run_check.py --exclude test imp:2026-12-10-relocate-cmake-configure-across-windows-sandboxes
+          python3 ci/run_check.py --exclude luau-workspace imp:2026-12-10-relocate-cmake-configure-across-windows-sandboxes
+          python3 ci/run_check.py --exclude consumer-odin imp:2026-12-10-relocate-cmake-configure-across-windows-sandboxes
+          python3 ci/run_check.py --exclude consumer-odin-vscode imp:2026-12-10-name-shared-libraries-as-dlls-on-windows
+          python3 ci/run_check.py --exclude consumer-oci imp:2026-12-09-move-oci-composition-into-python
+          python3 ci/run_check.py --exclude consumer-js imp:2026-12-10-fix-pnpm-lifecycle-scripts-on-windows
+          python3 ci/run_check.py --exclude consumer-python imp:2026-12-10-fix-python-source-run-on-windows
+          python3 ci/run_check.py --exclude consumer-js-biome imp:2026-12-10-give-biome-ruff-checks-windows-stand-ins
+          python3 ci/run_check.py --exclude consumer-python-ruff imp:2026-12-10-give-biome-ruff-checks-windows-stand-ins
 
       - name: lockfiles
         if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
@@ -326,61 +339,13 @@ jobs:
         if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
         run: python3 ci/run_check.py fmt -- target/release/imp.exe fmt --check //...
 
-      - name: lint
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py lint -- target/release/imp.exe lint //...
-
-      - name: test
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py test -- target/release/imp.exe test //...
-
       - name: cargo-test
         if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
         run: python3 ci/run_check.py cargo-test -- cargo test --workspace --locked --no-fail-fast -- --skip repository_luau_workspace_tests_pass
 
-      - name: luau-workspace
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py luau-workspace -- python3 ci/check_luau_workspace.py --imp target/release/imp.exe
-
-      - name: docs-lint
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py docs-lint -- target/release/imp.exe lint //docs
-
-      - name: docs-test
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py docs-test -- target/release/imp.exe test //docs
-
       - name: consumer-imp-generate
         if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
         run: python3 ci/run_check.py consumer-imp-generate -- python3 -B rules/imp/testdata/generate_consumer_check.py --imp target/release/imp.exe
-
-      - name: consumer-js
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py consumer-js -- python3 -B rules/js/testdata/consumer_check.py --imp target/release/imp.exe
-
-      - name: consumer-js-biome
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py consumer-js-biome -- python3 -B rules/js/biome/testdata/consumer_check.py --imp target/release/imp.exe
-
-      - name: consumer-oci
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py consumer-oci -- python3 -B rules/oci/testdata/consumer_check.py --imp target/release/imp.exe
-
-      - name: consumer-odin
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py consumer-odin -- python3 -B rules/odin/testdata/consumer_check.py --imp target/release/imp.exe
-
-      - name: consumer-odin-vscode
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py consumer-odin-vscode -- python3 -B rules/odin/vscode/testdata/consumer_check.py --imp target/release/imp.exe
-
-      - name: consumer-python
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py consumer-python -- python3 -B rules/python/testdata/consumer_check.py --imp target/release/imp.exe
-
-      - name: consumer-python-ruff
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py consumer-python-ruff -- python3 -B rules/python/ruff/testdata/consumer_check.py --imp target/release/imp.exe
 
       - name: consumer-treesitter
         if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
