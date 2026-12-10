@@ -32,7 +32,7 @@ impl Require for ImpRequirer {
     fn reset(&mut self, chunk_name: &str) -> Result<(), NavigateError> {
         self.path = chunk_name
             .trim_start_matches('@')
-            .split('/')
+            .split(['/', '\\'])
             .map(str::to_owned)
             .collect();
         self.path.pop();

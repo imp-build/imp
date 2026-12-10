@@ -42,6 +42,11 @@ test: 1/2 unit(s) passed
 """
 
 
+# compare.py uses POSIX sessions, signals and ctime/inode identity.
+POSIX_ONLY = unittest.skipIf(
+    os.name == "nt", "POSIX only: imp:2026-12-10-make-compare-harness-run-on-windows"
+)
+
 class ParseTest(unittest.TestCase):
     def test_targets(self):
         self.assertEqual(
@@ -120,6 +125,7 @@ class WrittenFilesTest(unittest.TestCase):
             before = snapshot(root)
             self.assertEqual(written_files(root, before), {})
 
+    @POSIX_ONLY
     def test_rewrite_that_keeps_mtime_counts(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -158,6 +164,7 @@ echo "cache=$IMP_CACHE_DIR"
 """
 
 
+@POSIX_ONLY
 class EndToEndTest(unittest.TestCase):
     def fake(self, directory, flavor):
         path = Path(directory, flavor)

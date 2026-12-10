@@ -49,18 +49,18 @@ def main():
     env = {**os.environ, "IMP_RULES_DIR": str(rules)}
     with tempfile.TemporaryDirectory(prefix="imp-generate-consumer-") as directory:
         root = Path(directory)
-        (root / "imp.workspace.luau").write_text(WORKSPACE)
-        (root / "BUILD.luau").write_text(BUILD)
-        (root / "source.txt").write_text("first\n")
+        (root / "imp.workspace.luau").write_text(WORKSPACE, encoding="utf-8")
+        (root / "BUILD.luau").write_text(BUILD, encoding="utf-8")
+        (root / "source.txt").write_text("first\n", encoding="utf-8")
         source = "package generated\n\nvalue :: proc() -> int {\nreturn 42\n}\n"
-        (root / "source.odin").write_text(source)
+        (root / "source.odin").write_text(source, encoding="utf-8")
         sentinel = root / "unrelated.txt"
-        sentinel.write_text("keep\n")
+        sentinel.write_text("keep\n", encoding="utf-8")
 
         def run(*arguments, failure=False, expected=None, cached=False):
             command = [str(binary), *arguments]
             result = subprocess.run(command, cwd=root, env=env, text=True,
-                                    capture_output=True, timeout=600)
+                                    capture_output=True, timeout=600, encoding="utf-8")
             output = result.stdout + result.stderr
             print("$ " + shlex.join(command), flush=True)
             print(output, flush=True)
@@ -71,7 +71,7 @@ def main():
                 summary = re.search(r"sandboxes:\s+\d+ \((\d+) fresh, (\d+) cached\)", output)
                 assert summary is not None, output
                 assert int(summary[1]) == 0 and int(summary[2]) > 0, output
-            assert sentinel.read_text() == "keep\n"
+            assert sentinel.read_text(encoding="utf-8") == "keep\n"
             return output
 
         a, b = root / "gen/a.txt", root / "gen/nested/b.txt"
@@ -79,17 +79,17 @@ def main():
             expected="generated files are out of date")
         assert not a.exists() and not b.exists()
         run("generate", "//:files", cached=True)
-        assert a.read_text() == "first\n" and b.read_text() == "second\n"
+        assert a.read_text(encoding="utf-8") == "first\n" and b.read_text(encoding="utf-8") == "second\n"
         run("generate", "--check", "//:files", expected="2 generated file(s) up to date", cached=True)
-        a.write_text("drift\n")
+        a.write_text("drift\n", encoding="utf-8")
         output = run("generate", "--check", "//:files", failure=True, cached=True)
         assert "gen/a.txt" in output and "gen/nested/b.txt" not in output, output
-        assert a.read_text() == "drift\n" and b.read_text() == "second\n"
+        assert a.read_text(encoding="utf-8") == "drift\n" and b.read_text(encoding="utf-8") == "second\n"
         run("generate", "//:files", cached=True)
-        assert a.read_text() == "first\n" and b.read_text() == "second\n"
-        (root / "source.txt").write_text("changed\n")
+        assert a.read_text(encoding="utf-8") == "first\n" and b.read_text(encoding="utf-8") == "second\n"
+        (root / "source.txt").write_text("changed\n", encoding="utf-8")
         run("generate", "//:files")
-        assert a.read_text() == "changed\n" and b.read_text() == "second\n"
+        assert a.read_text(encoding="utf-8") == "changed\n" and b.read_text(encoding="utf-8") == "second\n"
         run("generate", "--check", "//:files", cached=True)
 
         formatted = root / "gen/formatted.odin"
@@ -97,8 +97,8 @@ def main():
             expected="gen/formatted.odin")
         assert not formatted.exists()
         run("generate", "//:formatted", cached=True)
-        assert formatted.read_text() == "package generated\n\nvalue :: proc() -> int {\n\treturn 42\n}\n"
-        assert (root / "source.odin").read_text() == source
+        assert formatted.read_text(encoding="utf-8") == "package generated\n\nvalue :: proc() -> int {\n\treturn 42\n}\n"
+        assert (root / "source.odin").read_text(encoding="utf-8") == source
         run("generate", "--check", "//:formatted", expected="1 generated file(s) up to date", cached=True)
     print("Luau generate consumer check passed")
 

@@ -65,11 +65,11 @@ def main():
         def write(path, text):
             dest = root / path
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(text)
+            dest.write_text(text, encoding="utf-8")
 
         def run(*arguments, expected=None, failure=False):
             command = [str(binary), *arguments]
-            result = subprocess.run(command, cwd=root, env=env, text=True, capture_output=True, timeout=600)
+            result = subprocess.run(command, cwd=root, env=env, text=True, capture_output=True, timeout=600, encoding="utf-8")
             text = result.stdout + result.stderr
             print("$ " + shlex.join(command), flush=True)
             print(text, flush=True)
@@ -80,8 +80,8 @@ def main():
 
         write("imp.workspace.luau", WORKSPACE)
         write("BUILD.luau", BUILD)
-        write("locks/odin.lock", (rules / "odin/odin.lock").read_text())
-        write("locks/odinfmt.lock", (rules / "odin/odinfmt/odinfmt.lock").read_text())
+        write("locks/odin.lock", (rules / "odin/odin.lock").read_text(encoding="utf-8"))
+        write("locks/odinfmt.lock", (rules / "odin/odinfmt/odinfmt.lock").read_text(encoding="utf-8"))
         write("app/main.odin", '''package main
 import "core:fmt"
 import "core:os"
@@ -161,12 +161,12 @@ test_answer :: proc(t: ^testing.T) { testing.expect(t, answer() == 42) }
         run("goal", "generate-build")
         run("goal", "generate-build", "--check")
         run("run", "//new:new", expected="generated BUILD")
-        generated_build = (root / "new/BUILD.luau").read_text()
+        generated_build = (root / "new/BUILD.luau").read_text(encoding="utf-8")
         write("new/main_test.odin", 'package main\nimport "core:testing"\n@(test) check :: proc(t: ^testing.T) {}\n')
         run("goal", "generate-build")
         run("goal", "generate-build")
         run("goal", "generate-build", "--check")
-        assert (root / "new/BUILD.luau").read_text() == generated_build
+        assert (root / "new/BUILD.luau").read_text(encoding="utf-8") == generated_build
         run("run", "//new:new", expected="generated BUILD")
         write("app/missing.odin", 'package main\nimport "../missing"\n')
         run("build", "//:app", failure=True, expected="there is no Odin package there")
@@ -178,8 +178,8 @@ test_answer :: proc(t: ^testing.T) { testing.expect(t, answer() == 42) }
         write("BUILD.luau", BUILD)
         # Regenerate the platform matrix to verify selectable publication.
         run("goal", "gen-lockfiles", "//:locks", "//:fmt_locks")
-        assert json.loads((root / "locks/odin.lock").read_text())["tool"] == "odin"
-        assert json.loads((root / "locks/odinfmt.lock").read_text())["tool"] == "odinfmt"
+        assert json.loads((root / "locks/odin.lock").read_text(encoding="utf-8"))["tool"] == "odin"
+        assert json.loads((root / "locks/odinfmt.lock").read_text(encoding="utf-8"))["tool"] == "odinfmt"
         assert not (root / "build").exists()
     print("Luau Odin consumer check passed")
 

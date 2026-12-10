@@ -92,7 +92,7 @@ def render(selector: str, show_plumbing: bool) -> str:
     if show_plumbing:
         argv.append("--show-plumbing")
     result = subprocess.run(
-        argv, cwd=REPO_ROOT, capture_output=True, text=True, timeout=1800
+        argv, cwd=REPO_ROOT, capture_output=True, text=True, timeout=1800, encoding="utf-8"
     )
     if result.returncode != 0:
         sys.exit(
@@ -241,8 +241,8 @@ def main() -> int:
         path = golden_path(name)
 
         if args.update:
-            had = path.read_text() if path.exists() else None
-            path.write_text(actual)
+            had = path.read_text(encoding="utf-8") if path.exists() else None
+            path.write_text(actual, encoding="utf-8")
             state = "same" if had == actual else ("new" if had is None else "changed")
             print(f"{state:8} {path.relative_to(REPO_ROOT)}  ({selector})")
             continue
@@ -251,7 +251,7 @@ def main() -> int:
             print(f"MISSING  {path.relative_to(REPO_ROOT)} — run --update")
             failures += 1
             continue
-        expected = path.read_text()
+        expected = path.read_text(encoding="utf-8")
         if expected == actual:
             print(f"ok       {name}  ({selector})")
             continue

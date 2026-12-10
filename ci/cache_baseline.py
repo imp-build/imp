@@ -99,7 +99,7 @@ def run_build(selector: str, cache_dir: Path, cold: bool = False) -> tuple[str, 
             capture_output=True,
             text=True,
             timeout=1800,
-            env=env,
+            env=env,encoding="utf-8"
         )
         if result.returncode == 0:
             return result.stdout, result.stderr
@@ -274,13 +274,13 @@ def main() -> int:
     block = render_block(results, header_touch_fresh)
 
     if args.update:
-        doc = BASELINE.read_text()
-        BASELINE.write_text(splice(doc, block))
+        doc = BASELINE.read_text(encoding="utf-8")
+        BASELINE.write_text(splice(doc, block), encoding="utf-8")
         print(f"wrote {BASELINE.relative_to(REPO_ROOT)}")
         return 0
 
     # --check: the machine-independent columns must match the recorded block.
-    doc = BASELINE.read_text()
+    doc = BASELINE.read_text(encoding="utf-8")
     recorded = doc[doc.index(MARK_BEGIN) : doc.index(MARK_END) + len(MARK_END)]
 
     def strip_times(text: str) -> str:

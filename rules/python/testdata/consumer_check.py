@@ -20,10 +20,10 @@ def check_core(binary, rules):
         # A separate workspace is required to exercise a script without a pyproject.
         standalone = root / "standalone"
         standalone.mkdir()
-        (standalone / "imp.workspace.luau").write_text('require("@imp/rules/workflows/run")\nreturn {}\n')
-        (standalone / "BUILD.luau").write_text('return { scripts = require("@imp/rules/python").python_sources({ root = "tools" }) }\n')
+        (standalone / "imp.workspace.luau").write_text('require("@imp/rules/workflows/run")\nreturn {}\n', encoding="utf-8")
+        (standalone / "BUILD.luau").write_text('return { scripts = require("@imp/rules/python").python_sources({ root = "tools" }) }\n', encoding="utf-8")
         (standalone / "tools").mkdir()
-        (standalone / "tools/demo.py").write_text('import sys; print("standalone:" + "|".join(sys.argv[1:]))\n')
+        (standalone / "tools/demo.py").write_text('import sys; print("standalone:" + "|".join(sys.argv[1:]))\n', encoding="utf-8")
         (root / "imp.workspace.luau").write_text('''require("@imp/rules/python")
 require("@imp/rules/python/ruff/fmt")
 require("@imp/rules/python/ruff/lint")
@@ -34,7 +34,7 @@ require("@imp/rules/workflows/package")
 require("@imp/rules/workflows/run")
 require("@imp/rules/workflows/test")
 return {}
-''')
+''', encoding="utf-8")
         (root / "BUILD.luau").write_text('''local core = require("@imp/core")
 local python = require("@imp/rules/python")
 return {
@@ -47,28 +47,28 @@ return {
     scripts = python.python_sources({ root = "scripts" }),
     member = python.python_test({ base = "members/packages/app", sources = { "tests/**/*.py" } }),
 }
-''')
+''', encoding="utf-8")
         (root / "native/BUILD.luau").write_text('''local python = require("@imp/rules/python")
 return {
     app = python.python_app({ entry_point = "native_app.__main__", sources = { "src/**/*.py" } }),
     tests = python.python_test({ sources = { "tests/**/*.py" } }),
 }
-''')
+''', encoding="utf-8")
         # A test data file in deps is staged for pytest, but not for Ruff.
         (root / "data_tests").mkdir()
         (root / "data_tests/blob.bin").write_bytes(bytes([0, 159, 255, 10]))
         (root / "data_tests/test_blob.py").write_text(
             "from pathlib import Path\n\n\n"
             "def test_blob():\n"
-            '    assert Path(__file__).with_name("blob.bin").read_bytes() == bytes([0, 159, 255, 10])\n'
+            '    assert Path(__file__).with_name("blob.bin").read_bytes() == bytes([0, 159, 255, 10])\n', encoding="utf-8"
         )
         main_file = root / "src/hello/__main__.py"
-        with main_file.open("a") as stream:
+        with main_file.open("a", encoding="utf-8") as stream:
             stream.write('\nimport sys\nprint("args:" + "|".join(sys.argv[1:]))\nif "fail" in sys.argv: sys.exit(9)\n')
 
         def run(*arguments, expected=None, failure=False, cwd=root):
             command = [str(binary), *arguments]
-            result = subprocess.run(command, cwd=cwd, env=env, text=True, capture_output=True, timeout=600)
+            result = subprocess.run(command, cwd=cwd, env=env, text=True, capture_output=True, timeout=600, encoding="utf-8")
             print("$ " + shlex.join(command), flush=True)
             print(result.stdout + result.stderr, flush=True)
             assert (result.returncode != 0) if failure else (result.returncode == 0), result.returncode
@@ -89,10 +89,10 @@ return {
         run("lint", "//:data")
         run("run", "//:scripts#scripts/demo.py", "--", "one", "two words", expected="demo script args: one two words")
         run("run", "//:scripts#tools/demo.py", "--", "one", "two words", cwd=standalone, expected="standalone:one|two words")
-        with main_file.open("a") as stream:
+        with main_file.open("a", encoding="utf-8") as stream:
             stream.write('print("source edited")\n')
         run("run", "//:app", expected="source edited")
-        (root / "tests/test_failure.py").write_text('def test_failure():\n    assert False, "consumer failure"\n')
+        (root / "tests/test_failure.py").write_text('def test_failure():\n    assert False, "consumer failure"\n', encoding="utf-8")
         run("test", "//:tests", failure=True, expected="consumer failure")
         assert not (root / ".venv").exists()
         assert not (root / "native/.venv").exists()
@@ -132,7 +132,7 @@ def main():
         (root / "imp.workspace.luau").write_text(blocks[0], encoding="utf-8")
         (root / "BUILD.luau").write_text(blocks[1], encoding="utf-8")
         check = [str(binary), "targets", *selectors]
-        result = subprocess.run(check, cwd=root, env=env, text=True, capture_output=True, timeout=30)
+        result = subprocess.run(check, cwd=root, env=env, text=True, capture_output=True, timeout=30, encoding="utf-8")
         print("$ " + shlex.join(check), flush=True)
         print(result.stdout + result.stderr, flush=True)
         print(f"exit: {result.returncode}", flush=True)

@@ -60,7 +60,7 @@ return { base = base, derived = derived, crane_version = { BUILD = version } }
 
 def inspect_archive(path, expected_layers, extra=b"extra\n"):
     archive_bytes = path.read_bytes()
-    with tarfile.open(fileobj=io.BytesIO(archive_bytes)) as archive:
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes), encoding="utf-8") as archive:
         files = {
             member.name: archive.extractfile(member).read()
             for member in archive.getmembers() if member.isfile()
@@ -90,7 +90,7 @@ def inspect_archive(path, expected_layers, extra=b"extra\n"):
     assert all(entry["created"] == "1970-01-01T00:00:00Z" for entry in config["history"])
     contents = []
     for layer in manifest["layers"]:
-        with tarfile.open(fileobj=io.BytesIO(blob(layer))) as tar:
+        with tarfile.open(fileobj=io.BytesIO(blob(layer)), encoding="utf-8") as tar:
             assert all(member.mtime == 0 for member in tar.getmembers())
             contents.append({member.name: (tar.extractfile(member).read(), member.mode, member.uid, member.gid)
                              for member in tar.getmembers() if member.isfile()})
@@ -120,17 +120,17 @@ def main():
     for _ in range(2):
         with tempfile.TemporaryDirectory(prefix="imp-oci-consumer-") as directory:
             root = Path(directory)
-            (root / "imp.workspace.luau").write_text(WORKSPACE)
+            (root / "imp.workspace.luau").write_text(WORKSPACE, encoding="utf-8")
             (root / "images").mkdir()
-            (root / "images/BUILD.luau").write_text(BUILD)
+            (root / "images/BUILD.luau").write_text(BUILD, encoding="utf-8")
             for name, content in {"bin/server": "server\n", "bin/excluded": "exclude me\n", "config/settings": "setting=true\n", "extra/value": "extra\n"}.items():
                 target = root / "images/data[1]" / name
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(content)
+                target.write_text(content, encoding="utf-8")
 
             def run(*arguments, failure=False):
                 command = [str(binary), arguments[0], "--no-cache", *arguments[1:]]
-                result = subprocess.run(command, cwd=root, env=env, text=True, capture_output=True)
+                result = subprocess.run(command, cwd=root, env=env, text=True, capture_output=True, encoding="utf-8")
                 print("$ " + " ".join(command), flush=True)
                 print(result.stdout + result.stderr, flush=True)
                 assert (result.returncode != 0) if failure else (result.returncode == 0), result.returncode
@@ -145,27 +145,27 @@ def main():
             assert derived[0] == MANIFEST_DIGEST, derived[0]
             snapshots.append((base, derived))
             # A leading dash in a root-relative source is a filename, not an option.
-            (root / "-hello.txt").write_text("leading dash\n")
+            (root / "-hello.txt").write_text("leading dash\n", encoding="utf-8")
             (root / "BUILD.luau").write_text('''local oci = require("@imp/rules/oci")
 return { dash = oci.oci_build({
     base = "scratch",
     layers = { { srcs = { "*.txt" }, path = "/app" } },
 }) }
-''')
+''', encoding="utf-8")
             run("package", "//:dash")
-            with tarfile.open(root / "dist/dash/image.tar") as archive:
+            with tarfile.open(root / "dist/dash/image.tar", encoding="utf-8") as archive:
                 index = json.load(archive.extractfile("index.json"))
                 manifest = json.load(archive.extractfile("blobs/sha256/" + index["manifests"][0]["digest"].removeprefix("sha256:")))
                 layer = archive.extractfile("blobs/sha256/" + manifest["layers"][0]["digest"].removeprefix("sha256:")).read()
-            with tarfile.open(fileobj=io.BytesIO(layer)) as archive:
+            with tarfile.open(fileobj=io.BytesIO(layer), encoding="utf-8") as archive:
                 assert archive.extractfile("app/-hello.txt").read() == b"leading dash\n"
             # An edit must invalidate the image without relying on a warm cache.
-            (root / "images/data[1]/extra/value").write_text("changed\n")
+            (root / "images/data[1]/extra/value").write_text("changed\n", encoding="utf-8")
             run("package", "//images:derived")
             changed = inspect_archive(root / "dist/images/derived/image.tar", 3, extra=b"changed\n")
             assert changed[0] != derived[0] and changed[1] != derived[1]
             # A failed staging command must fail the goal, before composition.
-            (root / "images/BUILD.luau").write_text(BUILD.replace('mode = "0755"', 'mode = "not-a-mode"'))
+            (root / "images/BUILD.luau").write_text(BUILD.replace('mode = "0755"', 'mode = "not-a-mode"'), encoding="utf-8")
             failed = run("build", "//images:base", failure=True)
             assert "invalid mode 'not-a-mode'" in failed.stdout + failed.stderr
     assert snapshots[0] == snapshots[1], "fresh builds produced different image digests or archives"

@@ -281,6 +281,7 @@ PACKAGE_SMOKE_STEPS = [
 MACOS_IMP = "target/release/imp"
 WINDOWS_IMP = "target/release/imp.exe"
 C_RULES_ON_MACOS_TASK = "imp:2026-10-29-provide-c-rules-provider-on-macos"
+NATIVE_TOOL_DLLS_TASK = "imp:2026-12-10-stage-native-tools-with-their-dlls-on-windows"
 
 
 def platform_checks(imp, script=""):
@@ -362,7 +363,9 @@ MACOS_EXCLUDED = {
 
 # Checks that fail on native Windows, with the task that owns each defect.
 # The job does not run them. Remove an entry when its task is done.
-WINDOWS_EXCLUDED = {}
+WINDOWS_EXCLUDED = {
+    "generate-check": NATIVE_TOOL_DLLS_TASK,
+}
 
 MACOS = {
     "name": "macOS",
@@ -372,6 +375,7 @@ MACOS = {
     "excluded": MACOS_EXCLUDED,
     "cache_root": MACOS_CACHE_ROOT,
     "artifact": "macos-evidence",
+    "setup": [],
 }
 
 WINDOWS = {
@@ -382,6 +386,11 @@ WINDOWS = {
     "excluded": WINDOWS_EXCLUDED,
     "cache_root": WINDOWS_CACHE_ROOT,
     "artifact": "windows-evidence",
+    # The rules extract zip archives with the host unzip on Windows, and Git
+    # for Windows does not supply it.
+    "setup": [
+        {"name": "Install unzip", "run": "choco install unzip --no-progress -y"},
+    ],
 }
 
 
@@ -437,6 +446,7 @@ def platform_check_steps(platform):
 def platform_steps(platform):
     return [
         {"uses": "actions/checkout@v4"},
+        *platform["setup"],
         {
             "name": "Cache imp binary",
             "id": "imp-binary",
@@ -924,7 +934,7 @@ def render_release_workflow():
 if __name__ == "__main__":
     docs_out_path = sys.argv[1]
     release_out_path = sys.argv[2]
-    with open(docs_out_path, "w") as f:
+    with open(docs_out_path, "w", encoding="utf-8") as f:
         f.write(render_workflow())
-    with open(release_out_path, "w") as f:
+    with open(release_out_path, "w", encoding="utf-8") as f:
         f.write(render_release_workflow())

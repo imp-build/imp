@@ -93,10 +93,10 @@ return {}
 """.replace("URL", json.dumps(url)).replace(
                     "VERSIONS",
                     "{ " + ", ".join(json.dumps(version) for version in versions) + " }",
-                )
+                ), encoding="utf-8"
             )
             destination = root / "local.lock"
-            destination.write_text('{"tool":"local","versions":{"stale":{}}}\n')
+            destination.write_text('{"tool":"local","versions":{"stale":{}}}\n', encoding="utf-8")
 
             def run(success):
                 result = subprocess.run(
@@ -106,7 +106,7 @@ return {}
                     text=True,
                     capture_output=True,
                     timeout=120,
-                    check=False,
+                    check=False,encoding="utf-8"
                 )
                 print(result.stdout + result.stderr)
                 assert (result.returncode == 0) == success, result.returncode
@@ -147,7 +147,7 @@ return {}
 def check_real_lockfile(binary, env):
     with tempfile.TemporaryDirectory(prefix="imp-lockfiles-real-") as directory:
         root = Path(directory)
-        (root / "imp.workspace.luau").write_text(ANALYZER_WORKSPACE)
+        (root / "imp.workspace.luau").write_text(ANALYZER_WORKSPACE, encoding="utf-8")
         result = subprocess.run(
             [str(binary), "gen-lockfiles", "//:analyzer"],
             cwd=root,
@@ -155,7 +155,7 @@ def check_real_lockfile(binary, env):
             text=True,
             capture_output=True,
             timeout=600,
-            check=False,
+            check=False,encoding="utf-8"
         )
         print(result.stdout + result.stderr)
         assert result.returncode == 0, result.returncode

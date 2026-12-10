@@ -5793,6 +5793,7 @@ fn resolve_source_artifact(
 fn validate_tool_bin_dir(directory: &str) -> LuaResult<()> {
     if directory.is_empty()
         || Path::new(directory).is_absolute()
+        || Path::new(directory).has_root()
         || Path::new(directory)
             .components()
             .any(|component| matches!(component, Component::ParentDir | Component::Prefix(_)))
@@ -6080,7 +6081,10 @@ fn validate_output_path(path: &str) -> LuaResult<()> {
         ));
     }
     let path = Path::new(path);
+    // On Windows, "/name" is not absolute (it has no drive), but a join puts
+    // it at the drive root. Thus reject each rooted path.
     if path.is_absolute()
+        || path.has_root()
         || path
             .components()
             .any(|component| matches!(component, Component::ParentDir | Component::Prefix(_)))

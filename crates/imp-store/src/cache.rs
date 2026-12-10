@@ -1857,23 +1857,18 @@ mod tests {
         ids.sort();
         assert_eq!(ids, [flat.clone(), sharded.clone()]);
 
-        let mut foreign: Vec<String> = namespace
+        let mut foreign: Vec<PathBuf> = namespace
             .foreign
             .into_iter()
-            .map(|p| {
-                p.strip_prefix(&blobs)
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned()
-            })
+            .map(|p| p.strip_prefix(&blobs).unwrap().to_path_buf())
             .collect();
         foreign.sort();
         assert_eq!(
             foreign,
             [
-                "de/notes.txt".to_owned(),
-                format!("ff/{sharded}"),
-                "subdir".to_owned()
+                Path::new("de").join("notes.txt"),
+                Path::new("ff").join(&sharded),
+                PathBuf::from("subdir")
             ]
         );
     }

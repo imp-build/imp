@@ -280,6 +280,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install unzip
+        run: choco install unzip --no-progress -y
+
       - name: Cache imp binary
         id: imp-binary
         uses: actions/cache@v4
@@ -312,13 +315,12 @@ jobs:
             imp-store-v6-windows-${{ runner.os }}-${{ hashFiles('imp.workspace.luau', 'imp.workspace.ci.luau', 'rules/**/*.lock') }}-
             imp-store-v6-windows-${{ runner.os }}-
 
+      - name: Record excluded checks
+        run: python3 ci/run_check.py --exclude generate-check imp:2026-12-10-stage-native-tools-with-their-dlls-on-windows
+
       - name: lockfiles
         if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
         run: python3 ci/run_check.py lockfiles -- python3 -B rules/workflows/lockfiles/testdata/consumer_check.py --imp target/release/imp.exe --real-lockfile
-
-      - name: generate-check
-        if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}
-        run: python3 ci/run_check.py generate-check -- target/release/imp.exe generate //ci:docs_workflow --check
 
       - name: fmt
         if: ${{ !cancelled() && steps.build-imp.outcome != 'failure' }}

@@ -19,19 +19,19 @@ def main():
         def write(path, contents):
             destination = root / path
             destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_text(contents)
+            destination.write_text(contents, encoding="utf-8")
 
         def run(*arguments):
             command = [str(binary), *arguments]
             result = subprocess.run(command, cwd=root, env=env, text=True,
-                                    capture_output=True, timeout=600)
+                                    capture_output=True, timeout=600, encoding="utf-8")
             print("$ " + shlex.join(command), flush=True)
             print(result.stdout + result.stderr, flush=True)
             assert result.returncode == 0, result.returncode
             return result.stdout + result.stderr
 
         def read(path):
-            return json.loads((root / path).read_text())
+            return json.loads((root / path).read_text(encoding="utf-8"))
 
         write("imp.workspace.luau", '''require("@imp/rules/odin/vscode")
 return {}

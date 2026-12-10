@@ -40,15 +40,15 @@ OUTPUT_GRACE = 5
 def append_row(name, exit_code, seconds, command):
     EVIDENCE.mkdir(exist_ok=True)
     if not SUMMARY.exists():
-        SUMMARY.write_text("name\texit\tseconds\tcommand\n")
-    with open(SUMMARY, "a") as rows:
+        SUMMARY.write_text("name\texit\tseconds\tcommand\n", encoding="utf-8")
+    with open(SUMMARY, "a", encoding="utf-8") as rows:
         rows.write(f"{name}\t{exit_code}\t{seconds}\t{command}\n")
 
 
 def gate():
     if not SUMMARY.exists():
         sys.exit(f"{SUMMARY} does not exist")
-    rows = SUMMARY.read_text().splitlines()
+    rows = SUMMARY.read_text(encoding="utf-8").splitlines()
     print("\n".join(rows))
     failed = [
         row.split("\t")[0]
@@ -84,6 +84,9 @@ def run(name, command, timeout):
                 command,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
+                # The log keeps the output bytes. Python checks print UTF-8, so
+                # that the log has one encoding on each platform.
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
                 start_new_session=os.name != "nt",
             )
         except OSError as error:

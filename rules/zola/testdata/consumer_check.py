@@ -44,19 +44,19 @@ def main():
     env = {**os.environ, "IMP_RULES_DIR": str(rules)}
     with tempfile.TemporaryDirectory(prefix="imp-zola-consumer-") as directory:
         root = Path(directory)
-        (root / "imp.workspace.luau").write_text(WORKSPACE)
-        (root / "BUILD.luau").write_text(BUILD)
+        (root / "imp.workspace.luau").write_text(WORKSPACE, encoding="utf-8")
+        (root / "BUILD.luau").write_text(BUILD, encoding="utf-8")
         for name in ["content", "templates"]:
             (root / "site" / name).mkdir(parents=True)
         config = root / "site/config.toml"
-        config.write_text('base_url = "https://example.invalid"\n')
-        (root / "site/templates/index.html").write_text('<html><body>{{ section.content | safe }}</body></html>\n')
+        config.write_text('base_url = "https://example.invalid"\n', encoding="utf-8")
+        (root / "site/templates/index.html").write_text('<html><body>{{ section.content | safe }}</body></html>\n', encoding="utf-8")
         content = root / "site/content/_index.md"
-        content.write_text('+++\n+++\nFirst site content\n')
+        content.write_text('+++\n+++\nFirst site content\n', encoding="utf-8")
 
         def run(*arguments, failure=False):
             command = [str(binary), *arguments]
-            result = subprocess.run(command, cwd=root, env=env, text=True, capture_output=True)
+            result = subprocess.run(command, cwd=root, env=env, text=True, capture_output=True, encoding="utf-8")
             print("$ " + " ".join(command), flush=True)
             print(result.stdout + result.stderr, flush=True)
             assert (result.returncode != 0) == failure, result.returncode
@@ -65,14 +65,14 @@ def main():
         run("build", "//:site")
         run("package", "//:site")
         html = root / "dist/site/index.html"
-        assert "First site content" in html.read_text()
+        assert "First site content" in html.read_text(encoding="utf-8")
         assert not (root / "site/public").exists()
         assert not (root / "public").exists()
-        content.write_text('+++\n+++\nChanged site content\n')
+        content.write_text('+++\n+++\nChanged site content\n', encoding="utf-8")
         run("package", "//:site")
-        assert "Changed site content" in html.read_text()
-        assert "First site content" not in html.read_text()
-        config.write_text('base_url = [\n')
+        assert "Changed site content" in html.read_text(encoding="utf-8")
+        assert "First site content" not in html.read_text(encoding="utf-8")
+        config.write_text('base_url = [\n', encoding="utf-8")
         failed = run("build", "//:site", failure=True)
         assert "TOML parse error" in failed, failed
         assert not (root / "site/public").exists()

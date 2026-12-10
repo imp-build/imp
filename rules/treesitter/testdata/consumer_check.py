@@ -48,12 +48,12 @@ def main():
     env = {**os.environ, "IMP_RULES_DIR": str(rules)}
     with tempfile.TemporaryDirectory(prefix="imp-treesitter-consumer-") as directory:
         root = Path(directory)
-        (root / "imp.workspace.luau").write_text(WORKSPACE)
-        (root / "BUILD.luau").write_text(BUILD)
+        (root / "imp.workspace.luau").write_text(WORKSPACE, encoding="utf-8")
+        (root / "BUILD.luau").write_text(BUILD, encoding="utf-8")
 
         def run(*arguments, failure=False):
             command = [str(binary), *arguments]
-            result = subprocess.run(command, cwd=root, env=env, text=True, capture_output=True)
+            result = subprocess.run(command, cwd=root, env=env, text=True, capture_output=True, encoding="utf-8")
             print("$ " + " ".join(command), flush=True)
             print(result.stdout + result.stderr, flush=True)
             assert (result.returncode != 0) == failure, result.returncode
@@ -62,11 +62,11 @@ def main():
         run("test", "//:roundtrip")
         source = root / "sample.odin"
         expected = root / "expected.txt"
-        source.write_text('package sample\nimport "core:fmt"\nmain :: proc() {}\n')
-        expected.write_text("core:fmt")
+        source.write_text('package sample\nimport "core:fmt"\nmain :: proc() {}\n', encoding="utf-8")
+        expected.write_text("core:fmt", encoding="utf-8")
         run("build", "//:analysis")
-        source.write_text('package sample\nimport "core:os"\n')
-        expected.write_text("core:os")
+        source.write_text('package sample\nimport "core:os"\n', encoding="utf-8")
+        expected.write_text("core:os", encoding="utf-8")
         run("build", "//:analysis")
         failed = run("build", "//:missing", failure=True)
         assert "read Odin source missing.odin" in failed, failed
