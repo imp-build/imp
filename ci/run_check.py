@@ -32,7 +32,8 @@ SUMMARY = EVIDENCE / "summary.tsv"
 EXCLUDED = "excluded"
 TIMEOUT = 2700
 TIMED_OUT = 124
-# After a timeout, the seconds to wait for the rest of the output.
+# After the command exits or times out, the seconds to wait for the rest of
+# the output.
 OUTPUT_GRACE = 5
 
 
@@ -116,7 +117,13 @@ def run(name, command, timeout):
                 log.write(message.encode())
                 code = TIMED_OUT
             else:
-                reader.join()
+                # A child process of the command can keep the pipe open
+                # after the command exits.
+                reader.join(OUTPUT_GRACE)
+                if reader.is_alive():
+                    message = "the output pipe is open after the command exited\n"
+                    sys.stdout.write(message)
+                    log.write(message.encode())
         log.write(f"exit: {code}\n".encode())
     seconds = time.monotonic() - started
     append_row(name, code, f"{seconds:.1f}", shlex.join(command))

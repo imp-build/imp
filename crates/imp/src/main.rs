@@ -326,8 +326,34 @@ fn validate_changed_selector_overrides(
 // Entry point
 // ---------------------------------------------------------------------------
 
+/// Windows only: make the standard handles of this process not inheritable.
+///
+/// `Command::spawn` lets each child inherit every inheritable handle of this
+/// process, also when the child has its own stdio. A child can start a
+/// process that outlives Imp, for example the kache daemon. If that process
+/// inherits a stdout pipe of Imp, the reader of the pipe waits for that
+/// process, not for Imp. Rust gives a child its inherited stdio from a
+/// duplicate handle, thus children with `Stdio::inherit` still get it.
+#[cfg(windows)]
+fn stop_std_handle_inheritance() {
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    for kind in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: GetStdHandle returns a handle of this process, or null or
+        // INVALID_HANDLE_VALUE. SetHandleInformation fails without effect
+        // on those values. A failure only keeps the old behaviour.
+        unsafe {
+            SetHandleInformation(GetStdHandle(kind), HANDLE_FLAG_INHERIT, 0);
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
+    #[cfg(windows)]
+    stop_std_handle_inheritance();
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if let Some(name) = args
         .get(1)
