@@ -281,7 +281,9 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install unzip
-        run: choco install unzip --no-progress -y
+        run: |
+          choco install unzip --no-progress -y
+          echo "C:\ProgramData\chocolatey\lib\unzip\tools" >> "$GITHUB_PATH"
 
       - name: Cache imp binary
         id: imp-binary

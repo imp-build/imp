@@ -403,9 +403,20 @@ WINDOWS = {
     "cache_root": WINDOWS_CACHE_ROOT,
     "artifact": "windows-evidence",
     # The rules extract zip archives with the host unzip on Windows, and Git
-    # for Windows does not supply it.
+    # for Windows does not supply it. The Chocolatey shim finds its real
+    # unzip.exe by a relative path, which is not correct when Imp stages the
+    # shim into a sandbox. Thus put the folder of the real unzip.exe first on
+    # PATH.
     "setup": [
-        {"name": "Install unzip", "run": "choco install unzip --no-progress -y"},
+        {
+            "name": "Install unzip",
+            "run": "\n".join(
+                [
+                    "choco install unzip --no-progress -y",
+                    'echo "C:\\ProgramData\\chocolatey\\lib\\unzip\\tools" >> "$GITHUB_PATH"',
+                ]
+            ),
+        },
     ],
 }
 
