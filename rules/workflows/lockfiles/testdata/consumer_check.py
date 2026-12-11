@@ -106,7 +106,8 @@ return {}
                     text=True,
                     capture_output=True,
                     timeout=120,
-                    check=False,encoding="utf-8"
+                    check=False,
+                    encoding="utf-8",
                 )
                 print(result.stdout + result.stderr)
                 assert (result.returncode == 0) == success, result.returncode
@@ -155,7 +156,8 @@ def check_real_lockfile(binary, env):
             text=True,
             capture_output=True,
             timeout=600,
-            check=False,encoding="utf-8"
+            check=False,
+            encoding="utf-8",
         )
         print(result.stdout + result.stderr)
         assert result.returncode == 0, result.returncode

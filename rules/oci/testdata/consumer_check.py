@@ -60,7 +60,7 @@ return { base = base, derived = derived, crane_version = { BUILD = version } }
 
 def inspect_archive(path, expected_layers, extra=b"extra\n"):
     archive_bytes = path.read_bytes()
-    with tarfile.open(fileobj=io.BytesIO(archive_bytes), encoding="utf-8") as archive:
+    with tarfile.open(fileobj=io.BytesIO(archive_bytes)) as archive:
         files = {
             member.name: archive.extractfile(member).read()
             for member in archive.getmembers() if member.isfile()
@@ -90,7 +90,7 @@ def inspect_archive(path, expected_layers, extra=b"extra\n"):
     assert all(entry["created"] == "1970-01-01T00:00:00Z" for entry in config["history"])
     contents = []
     for layer in manifest["layers"]:
-        with tarfile.open(fileobj=io.BytesIO(blob(layer)), encoding="utf-8") as tar:
+        with tarfile.open(fileobj=io.BytesIO(blob(layer))) as tar:
             assert all(member.mtime == 0 for member in tar.getmembers())
             contents.append({member.name: (tar.extractfile(member).read(), member.mode, member.uid, member.gid)
                              for member in tar.getmembers() if member.isfile()})
@@ -153,11 +153,11 @@ return { dash = oci.oci_build({
 }) }
 ''', encoding="utf-8")
             run("package", "//:dash")
-            with tarfile.open(root / "dist/dash/image.tar", encoding="utf-8") as archive:
+            with tarfile.open(root / "dist/dash/image.tar") as archive:
                 index = json.load(archive.extractfile("index.json"))
                 manifest = json.load(archive.extractfile("blobs/sha256/" + index["manifests"][0]["digest"].removeprefix("sha256:")))
                 layer = archive.extractfile("blobs/sha256/" + manifest["layers"][0]["digest"].removeprefix("sha256:")).read()
-            with tarfile.open(fileobj=io.BytesIO(layer), encoding="utf-8") as archive:
+            with tarfile.open(fileobj=io.BytesIO(layer)) as archive:
                 assert archive.extractfile("app/-hello.txt").read() == b"leading dash\n"
             # An edit must invalidate the image without relying on a warm cache.
             (root / "images/data[1]/extra/value").write_text("changed\n", encoding="utf-8")

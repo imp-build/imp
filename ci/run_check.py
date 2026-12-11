@@ -70,7 +70,11 @@ def stop_tree(process):
             check=False,
         )
     else:
-        os.killpg(process.pid, signal.SIGKILL)
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            # The process group stopped after the timeout. There is nothing to stop.
+            pass
 
 
 def run(name, command, timeout):

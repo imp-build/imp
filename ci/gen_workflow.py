@@ -282,7 +282,9 @@ MACOS_IMP = "target/release/imp"
 WINDOWS_IMP = "target/release/imp.exe"
 C_RULES_ON_MACOS_TASK = "imp:2026-10-29-provide-c-rules-provider-on-macos"
 NATIVE_TOOL_DLLS_TASK = "imp:2026-12-10-stage-native-tools-with-their-dlls-on-windows"
-CMAKE_SANDBOX_PATHS_TASK = "imp:2026-12-10-relocate-cmake-configure-across-windows-sandboxes"
+CMAKE_SANDBOX_PATHS_TASK = (
+    "imp:2026-12-10-relocate-cmake-configure-across-windows-sandboxes"
+)
 SHELL_STAND_INS_TASK = "imp:2026-12-10-give-biome-ruff-checks-windows-stand-ins"
 
 

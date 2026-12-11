@@ -98,7 +98,8 @@ def main():
             env=env,
             text=True,
             capture_output=True,
-            check=False,encoding="utf-8"
+            check=False,
+            encoding="utf-8",
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert "failed:" not in result.stdout and "execute goal" not in result.stderr, (

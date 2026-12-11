@@ -99,7 +99,8 @@ def run_build(selector: str, cache_dir: Path, cold: bool = False) -> tuple[str, 
             capture_output=True,
             text=True,
             timeout=1800,
-            env=env,encoding="utf-8"
+            env=env,
+            encoding="utf-8",
         )
         if result.returncode == 0:
             return result.stdout, result.stderr
